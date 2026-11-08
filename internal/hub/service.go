@@ -160,6 +160,11 @@ type SourceCheckSummary struct {
 }
 
 func (s *Service) CheckSources(ctx context.Context) (SourceCheckSummary, error) {
+	return s.CheckSourcesStream(ctx, nil)
+}
+
+// long: 与 CheckSources 相同的检测与写回逻辑，但每完成一个源就通过 onProbe 回调上报，供流式接口实时推送进度。
+func (s *Service) CheckSourcesStream(ctx context.Context, onProbe func(Source, SourceProbe)) (SourceCheckSummary, error) {
 	s.checkMu.Lock()
 	defer s.checkMu.Unlock()
 	started := time.Now()
@@ -187,6 +192,9 @@ func (s *Service) CheckSources(ctx context.Context) (SourceCheckSummary, error) 
 			mu.Lock()
 			probes[source.ID] = probe
 			mu.Unlock()
+			if onProbe != nil {
+				onProbe(source, probe)
+			}
 		}(source)
 	}
 	wg.Wait()

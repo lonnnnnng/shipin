@@ -1,10 +1,12 @@
 package hub
 
 import (
+	"bufio"
 	"context"
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -16,6 +18,7 @@ import (
 	"shipin/internal/embycheck"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -26,6 +29,32 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// long: SSE 写入器。一旦开始写事件，HTTP 状态已固定为 200，后续错误只能作为事件推送。
+type sseWriter struct {
+	w *bufio.Writer
+	f http.Flusher
+}
+
+func newSSEWriter(w http.ResponseWriter) *sseWriter {
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(200)
+	return &sseWriter{w: bufio.NewWriter(w), f: w.(http.Flusher)}
+}
+
+func (s *sseWriter) send(v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(s.w, "data: %s\n\n", data); err != nil {
+		return err
+	}
+	return s.w.Flush()
 }
 
 // long: 仅显式标记的上游错误映射为网关状态，参数与业务校验仍保持 400。
@@ -62,6 +91,13 @@ func upstreamAPIError(ctx context.Context, message string, cause error) error {
 type apiResponseWriter struct {
 	http.ResponseWriter
 	status int
+}
+
+// long: SSE 需要逐事件推送；api 包装器包了一层 ResponseWriter，这里透传 Flush 支持。
+func (w *apiResponseWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 func (w *apiResponseWriter) WriteHeader(code int) {
@@ -274,6 +310,25 @@ func (s *Service) Handler() http.Handler {
 		writeJSON(w, 200, summary)
 		return nil
 	})
+	api("GET /api/sources/check/stream", func(w http.ResponseWriter, r *http.Request) error {
+		sse := newSSEWriter(w)
+		var mu sync.Mutex
+		checked := 0
+		total := len(s.Store.Snapshot().Sources)
+		_ = sse.send(map[string]any{"total": total})
+		summary, err := s.CheckSourcesStream(r.Context(), func(source Source, probe SourceProbe) {
+			mu.Lock()
+			checked++
+			done := checked
+			mu.Unlock()
+			_ = sse.send(map[string]any{"sourceId": source.ID, "name": source.Name, "status": probe.Status, "error": probe.Error, "latencyMs": probe.LatencyMS, "checked": done, "total": total})
+		})
+		if err != nil {
+			_ = sse.send(map[string]any{"done": true, "error": err.Error()})
+			return nil
+		}
+		return sse.send(map[string]any{"done": true, "summary": summary})
+	})
 	api("POST /api/sources/{id}", func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {
 			Enabled bool `json:"enabled"`
@@ -370,6 +425,51 @@ func (s *Service) Handler() http.Handler {
 		}
 		writeJSON(w, 200, s.CMS.Search(r.Context(), sources, q, page))
 		return nil
+	})
+	api("GET /api/search/stream", func(w http.ResponseWriter, r *http.Request) error {
+		q := strings.TrimSpace(r.URL.Query().Get("q"))
+		if q == "" || len(q) > 200 {
+			return errors.New("请输入 1–200 字节的搜索词")
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		if page < 1 {
+			page = 1
+		}
+		if page > 10000 {
+			return errors.New("页码过大")
+		}
+		sources := s.Store.Snapshot().Sources
+		if id := r.URL.Query().Get("sourceId"); id != "" {
+			src, e := s.source(id)
+			if e != nil {
+				return e
+			}
+			sources = []Source{src}
+		}
+		// long: 校验全部通过后才切换到 SSE；此后的失败只能作为事件推送。
+		sse := newSSEWriter(w)
+		var mu sync.Mutex
+		errors := map[string]string{}
+		pages := map[string]int{}
+		total := s.CMS.SearchStream(r.Context(), sources, q, page, func(sourceID string, sourceName string, videos []Video, pageCount int, err error) {
+			ev := SearchEvent{SourceID: sourceID, SourceName: sourceName}
+			mu.Lock()
+			if err != nil {
+				ev.Error = err.Error()
+				errors[sourceName] = err.Error()
+			} else {
+				ev.Videos = videos
+				ev.Count = len(videos)
+				ev.PageCount = pageCount
+				pages[sourceID] = pageCount
+			}
+			mu.Unlock()
+			_ = sse.send(ev)
+		})
+		mu.Lock()
+		event := SearchEvent{Done: true, Total: total, Errors: errors, Pages: pages}
+		mu.Unlock()
+		return sse.send(event)
 	})
 	api("GET /api/detail", func(w http.ResponseWriter, r *http.Request) error {
 		v, e := s.Detail(r.Context(), r.URL.Query().Get("sourceId"), r.URL.Query().Get("id"))

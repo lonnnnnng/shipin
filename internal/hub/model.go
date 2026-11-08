@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const SourceListURL = "https://raw.githubusercontent.com/lonnnnnng/resources/main/dist/video/lite.json"
+const SourceListURL = "https://gh-proxy.com/https://raw.githubusercontent.com/lonnnnnng/resources/main/dist/video/lite.json"
 
 type Settings struct {
 	SourceURL    string `json:"sourceUrl"`

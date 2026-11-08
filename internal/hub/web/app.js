@@ -133,6 +133,8 @@ async function search() {
   const key=query.sourceId+'\u0000'+query.q;
   if (!searchCache||searchCache.key!==key) searchCache={key,videos:[],remotePage:0,hasMore:true,errors:{}};
   const cache=searchCache;
+  // long: 全源搜索走流式接口，每个源返回就立即追加渲染，不等所有源完成。
+  if (!query.sourceId) {await streamSearch(request,requestedPage,query,cache);return;}
   const videos=await fillCollectionPage(cache,requestedPage,async remotePage=>{
    const result=await api('search?'+new URLSearchParams({...query,page:remotePage}));
    return {videos:result.videos,hasMore:Object.values(result.pages).some(n=>n>remotePage),errors:result.errors};
@@ -145,6 +147,66 @@ async function search() {
   updateCollectionPagination(cache,requestedPage,videos.length);
  });
 }
+// long: 逐源接收搜索事件并即时上屏；搜索词拼接自流式结果，翻页时同样用 searchCache 切 20 条本地页。
+function streamSearch(request,requestedPage,query,cache) {
+ return new Promise((resolve,reject)=>{
+  const root=$('results');root.replaceChildren();
+  cache.videos=[];cache.remotePage=0;cache.hasMore=true;cache.errors={};cache.pages={};
+  let checked=0,total=0,loaded=0,finished=false;
+  const finish=summary=>{
+   if(finished)return;finished=true;
+   if(collectionMode!=='search'||request!==searchRequestSeq||cache!==searchCache){resolve();return;}
+   if(summary&&summary.error){$('searchSummary').textContent='搜索失败：'+summary.error;resolve();return;}
+   const visible=cache.videos.slice((requestedPage-1)*collectionPageSize,requestedPage*collectionPageSize);
+   if(visible.length)showCollection(visible,'没有找到剧集，可以换个剧名或资源站再试');
+   else if(!root.children.length)empty(root,'没有找到剧集，可以换个剧名或资源站再试');
+   const errors=Object.keys(cache.errors);
+   $('searchErrors').textContent=errors.length?errors.length+' 个资源站未响应：'+errors.join('、'):'';
+   $('searchSummary').textContent=total?'已检测 '+checked+'/'+total+' 个资源站 · 已载入 '+loaded+' 条结果':'没有已启用的资源站';
+   cache.hasMore=Object.values(cache.pages).some(n=>n>((cache.videos.length/collectionPageSize)|0));
+   updateCollectionPagination(cache,requestedPage,visible.length);
+   resolve();
+  };
+  const controller=new AbortController();
+  fetch('/api/search/stream?'+new URLSearchParams({...query,page:requestedPage}),{signal:controller.signal}).then(async response=>{
+   if(!response.ok||!response.body){const result=await response.json().catch(()=>({}));throw new Error(result.error||'搜索失败，请稍后重试');}
+   const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
+   for(;;){
+    const {done,value}=await reader.read();
+    if(done)break;
+    buffer+=decoder.decode(value,{stream:true});
+    let index;
+    while((index=buffer.indexOf('\n\n'))>=0){
+     const chunk=buffer.slice(0,index);buffer=buffer.slice(index+2);
+     if(!chunk.startsWith('data: '))continue;
+     const event=JSON.parse(chunk.slice(6));
+     if(event.total)total=event.total;
+     if(event.sourceId){
+      checked++;
+      if(event.error){cache.errors[event.sourceName]=event.error;}
+      else{
+       cache.pages[event.sourceId]=event.pageCount||1;
+       if(event.videos&&event.videos.length){
+        cache.videos.push(...event.videos);loaded+=event.videos.length;
+        if(collectionMode==='search'&&request===searchRequestSeq&&cache===searchCache){
+         const visible=cache.videos.slice((requestedPage-1)*collectionPageSize,requestedPage*collectionPageSize);
+         root.replaceChildren(...visible.map(renderPoster));
+        }
+       }
+      }
+      if(collectionMode==='search'&&request===searchRequestSeq&&cache===searchCache){
+       const errors=Object.keys(cache.errors);
+       $('searchErrors').textContent=errors.length?errors.length+' 个资源站未响应：'+errors.join('、'):'';
+       $('searchSummary').textContent='已检测 '+checked+'/'+(total||checked)+' 个资源站 · 已载入 '+loaded+' 条结果';
+      }
+     }
+     if(event.done)finish(event);
+    }
+   }
+   finish();
+  }).catch(e=>{if(e.name==='AbortError'){resolve();return;}if(collectionMode==='search'&&request===searchRequestSeq&&cache===searchCache){const root=$('results');if(!root.children.length)empty(root,'搜索失败：'+e.message);$('searchSummary').textContent='搜索失败';}reject(e);});
+ });
+}
 if ($('goHome')) $('goHome').onclick=()=>{page=1;homeTypeID='';loadHome();};
 if ($('reloadHome')) $('reloadHome').onclick=()=>act($('reloadHome'),async()=>{page=1;homeCache=null;await loadHome();});
 if ($('previousPage')) $('previousPage').onclick=()=>{if(page>1){page--;collectionMode==='home'?loadHome():search();}};
@@ -153,9 +215,10 @@ function renderFollows(){const root=$('followList');root.replaceChildren();if(!s
 function renderSources(){
  const root=$('sourceList'), sources=snapshot.state.sources;root.replaceChildren();
  if(!checkingSources){const available=sources.filter(s=>s.enabled).length, passed=sources.filter(s=>s.checkStatus==='ok').length, chosen=sources.find(s=>s.default);$('sourceSummary').textContent=sources.length?`${sources.length} 个站源 · ${passed} 个通过检测 · ${available} 个启用${chosen?' · 默认：'+chosen.name:''}`:'清单尚未导入';}
+ else $('sourceSummary').textContent='正在检测…';
  if(!sources.length){empty(root,'站源清单尚未导入，点击“刷新清单”重试');return;}
  sources.forEach(src=>{
-  const row=el('article',undefined,'source-row'+(src.enabled?'':' source-disabled'));
+  const row=el('article',undefined,'source-row'+(src.enabled?'':' source-disabled'));row.dataset.sourceId=src.id;
   const main=el('div',undefined,'source-main'),title=el('div',undefined,'source-title');title.append(el('h3',src.name));
   main.append(title);let host=src.api;try{host=new URL(src.api).host;}catch{}
   const address=el('p',host,'source-address');address.title=src.api;main.append(address);
@@ -170,7 +233,59 @@ function renderSources(){
  });
 }
 if ($('refreshSources')) {setButtonIcon($('refreshSources'),'refresh','刷新站源清单');$('refreshSources').onclick=()=>act($('refreshSources'),async()=>{await api('sources/refresh',{});await refresh();notice('站源清单已刷新');});}
-if ($('checkSources')) {setButtonIcon($('checkSources'),'scan','检测连通性与可搜索性');$('checkSources').onclick=()=>act($('checkSources'),async()=>{checkingSources=true;$('sourceSummary').textContent='正在检测…';try{const result=await api('sources/check',{});await refresh();notice(`检测完成：${result.available} 个可搜索，停用 ${result.disabled} 个${result.defaultSource?' · 默认 '+result.defaultSource:''}`);}finally{checkingSources=false;if(snapshot)renderSources();}});}
+if ($('checkSources')) {setButtonIcon($('checkSources'),'scan','检测连通性与可搜索性');$('checkSources').onclick=()=>act($('checkSources'),async()=>{
+ checkingSources=true;$('sourceSummary').textContent='正在检测…';
+ try{
+  const summary=await new Promise((resolve,reject)=>{
+   const controller=new AbortController();
+   fetch('/api/sources/check/stream',{signal:controller.signal}).then(async response=>{
+    if(!response.ok||!response.body){const result=await response.json().catch(()=>({}));throw new Error(result.error||'检测失败，请稍后重试');}
+    const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
+    for(;;){
+     const {done,value}=await reader.read();
+     if(done)break;
+     buffer+=decoder.decode(value,{stream:true});
+     let index;
+     while((index=buffer.indexOf('\n\n'))>=0){
+      const chunk=buffer.slice(0,index);buffer=buffer.slice(index+2);
+      if(!chunk.startsWith('data: '))continue;
+      const event=JSON.parse(chunk.slice(6));
+      if(event.sourceId){
+       // long: 探测结果尚未写回快照，直接更新对应卡片的状态图标和延迟。
+       const src=snapshot.state.sources.find(s=>s.id===event.sourceId);
+       if(src){src.checkStatus=event.status;src.checkError=event.error;src.latencyMs=event.latencyMs;}
+       if(checkingSources)renderSourcesLive(event);
+      }
+      if(event.done){
+       if(event.error)reject(new Error(event.error));
+       else resolve(event.summary);
+       return;
+      }
+     }
+    }
+   }).catch(reject);
+  });
+  await refresh();
+  notice(`检测完成：${summary.available} 个可搜索，停用 ${summary.disabled} 个${summary.defaultSource?' · 默认 '+summary.defaultSource:''}`);
+ }finally{checkingSources=false;if(snapshot)renderSources();}
+});}
+// long: 检测进行中逐源更新摘要与卡片状态；全部完成后再由 refresh() 拉取写回后的完整状态。
+function renderSourcesLive(event) {
+ const passed=snapshot.state.sources.filter(s=>s.checkStatus==='ok').length;
+ $('sourceSummary').textContent=`正在检测 ${event.checked}/${event.total} · 已通过 ${passed} 个`;
+ const root=$('sourceList');
+ const row=[...root.children].find(node=>node.dataset.sourceId===event.sourceId);
+ if(!row)return;
+ const latency=row.querySelector('.source-latency');
+ const state=row.querySelector('.source-state');
+ if(state){
+  const label=event.status==='ok'?'可搜索':event.status==='unreachable'?'连接失败':event.status==='unsearchable'?'不可搜索':'未检测';
+  state.className='source-state '+(event.status==='ok'?'good':event.status?'bad':'');
+  state.replaceChildren(icon(event.status==='ok'?'check':event.status?'cross':'help'));
+  state.title=[label,event.error].filter(Boolean).join('：');state.setAttribute('aria-label',state.title);
+ }
+ if(latency)latency.textContent=event.latencyMs?event.latencyMs+' ms':'—';
+}
 if ($('checkFollows')) $('checkFollows').onclick=()=>act($('checkFollows'),async()=>{await api('follows/check',{});await refresh();notice('追更检查完成，个别站源失败可在对应剧目查看');});
 if ($('scanEmby')) $('scanEmby').onclick=()=>act($('scanEmby'),async()=>{await api('emby/scan',{});await refresh();notice('已安排媒体库扫描，稍后查看扫描结果');});
 refresh();setInterval(refresh,4000);

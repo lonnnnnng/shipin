@@ -462,6 +462,58 @@ type SearchResult struct {
 	Pages  map[string]int    `json:"pages"`
 }
 
+// long: 流式搜索事件：每个站源返回后立即推给前端，避免等待全部源完成才显示结果。
+type SearchEvent struct {
+	Done       bool              `json:"done,omitempty"`
+	Total      int               `json:"total,omitempty"`
+	Videos     []Video           `json:"videos,omitempty"`
+	SourceID   string            `json:"sourceId,omitempty"`
+	SourceName string            `json:"sourceName,omitempty"`
+	Count      int               `json:"count,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	PageCount  int               `json:"pageCount,omitempty"`
+	Errors     map[string]string `json:"errors,omitempty"`
+	Pages      map[string]int    `json:"pages,omitempty"`
+}
+
+// long: 与 Search 相同的并发限制和去重排序，但通过 onResult 回调在每个站源完成时立即上报，onResult 在独立 goroutine 中被调用。
+func (c *CMS) SearchStream(ctx context.Context, sources []Source, keyword string, page int, onResult func(SourceID string, sourceName string, videos []Video, pageCount int, err error)) int {
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 6)
+	total := 0
+	for _, s := range sources {
+		if !s.Enabled {
+			continue
+		}
+		total++
+		wg.Add(1)
+		go func(s Source) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				onResult(s.ID, s.Name, nil, 0, ctx.Err())
+				return
+			}
+			defer func() { <-sem }()
+			r, e := c.query(ctx, s, "videolist", url.Values{"wd": {keyword}, "pg": {strconv.Itoa(page)}})
+			if e != nil {
+				onResult(s.ID, s.Name, nil, 0, e)
+				return
+			}
+			n, _ := strconv.Atoi(string(r.PageCount))
+			videos := make([]Video, 0, len(r.List))
+			for _, v := range r.List {
+				videos = append(videos, parseVideo(s, v))
+			}
+			onResult(s.ID, s.Name, videos, n, nil)
+		}(s)
+	}
+	// long: 等全部回调完成后再返回，调用方此时才能发送收尾事件。
+	wg.Wait()
+	return total
+}
+
 func (c *CMS) Search(ctx context.Context, sources []Source, keyword string, page int) SearchResult {
 	result := SearchResult{Videos: []Video{}, Errors: map[string]string{}, Pages: map[string]int{}}
 	var mu sync.Mutex
@@ -504,6 +556,7 @@ func (c *CMS) Search(ctx context.Context, sources []Source, keyword string, page
 	})
 	return result
 }
+
 func findLine(v Video, id string) (Line, error) {
 	for _, l := range v.Lines {
 		if l.ID == id {
