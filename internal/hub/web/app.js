@@ -251,7 +251,7 @@ function restoreViewState() {
 function restoreSearchView() {
  $('homeCategories').hidden = true; $('goHome').hidden = false; $('reloadHome').hidden = true;
  $('keyword').value = lastSearch.q || '';
- if (lastSearch.sourceId) $('searchSource').value = lastSearch.sourceId;
+ $('searchSource').value = lastSearch.sourceId || '';
  $('resultsTitle').textContent = '搜索“' + lastSearch.q + '”';
  const visible = searchCache.videos.slice((page - 1) * collectionPageSize, page * collectionPageSize);
  showCollection(visible, '没有找到剧集，可以换个剧名或资源站再试');
