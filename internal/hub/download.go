@@ -359,13 +359,14 @@ func writeReceiptNoClobber(path string, value receipt) error {
 	return d.Sync()
 }
 func writeNFO(j Job) error {
+	// long: 资源站的 Plot 是整部剧的简介，不能当成每一集的分集简介写进 episode NFO。
+	// 写了会让 Emby 的本地 NFO 元数据覆盖 TheTVDB 的逐集简介，分集简介交给在线元数据即可。
 	type episodeNFO struct {
 		XMLName xml.Name `xml:"episodedetails"`
 		Title   string   `xml:"title"`
 		Show    string   `xml:"showtitle"`
 		Season  int      `xml:"season"`
 		Episode int      `xml:"episode"`
-		Plot    string   `xml:"plot"`
 	}
 	type showNFO struct {
 		XMLName xml.Name `xml:"tvshow"`
@@ -373,7 +374,7 @@ func writeNFO(j Job) error {
 		Year    string   `xml:"year,omitempty"`
 		Plot    string   `xml:"plot"`
 	}
-	ep, e := xml.MarshalIndent(episodeNFO{Title: j.Episode.Name, Show: j.Title, Season: j.Season, Episode: j.Episode.Number, Plot: j.Plot}, "", "  ")
+	ep, e := xml.MarshalIndent(episodeNFO{Title: j.Episode.Name, Show: j.Title, Season: j.Season, Episode: j.Episode.Number}, "", "  ")
 	if e != nil {
 		return e
 	}
