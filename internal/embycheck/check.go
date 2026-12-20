@@ -74,7 +74,7 @@ func Evaluate(target Target, items []Item, now time.Time) Status {
 	matched := map[string]bool{}
 	wrongProtocol := false
 	for _, item := range items {
-		if item.Type != "Episode" || item.ID == "" || !matches(item.Path, target) {
+		if (item.Type != "Episode" && item.Type != "Movie") || item.ID == "" || !matches(item.Path, target) {
 			continue
 		}
 		matched[item.ID] = true
@@ -146,7 +146,7 @@ func episodes(ctx context.Context, server, key string) ([]Item, error) {
 	items := []Item{}
 	seen := map[string]bool{}
 	for start := 0; start < 100000; {
-		query := url.Values{"Recursive": {"true"}, "IncludeItemTypes": {"Episode"}, "Fields": {"Path,MediaSources"}, "EnableImages": {"false"}, "Limit": {"500"}, "StartIndex": {strconv.Itoa(start)}}
+		query := url.Values{"Recursive": {"true"}, "IncludeItemTypes": {"Episode,Movie"}, "Fields": {"Path,MediaSources"}, "EnableImages": {"false"}, "Limit": {"500"}, "StartIndex": {strconv.Itoa(start)}}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(server, "/")+"/Items?"+query.Encode(), nil)
 		if err != nil {
 			return nil, errors.New("Emby 入库确认地址无效")

@@ -143,3 +143,19 @@ func TestQueryPagesAndSafeErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestMovieItemCanConfirmTarget(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "三大队 (2023)", "三大队 (2023).mp4")
+	if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte("movie"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	target := Target{ID: "movie", LocalPath: name, Suffix: "三大队 (2023)/三大队 (2023).mp4"}
+	item := Item{ID: "m1", Type: "Movie", Path: "/movies/" + target.Suffix,
+		MediaSources: []Source{{Protocol: "File", Path: "/movies/" + target.Suffix}}}
+	if got := Evaluate(target, []Item{item}, time.Now()); got.State != "confirmed" || got.ItemID != "m1" {
+		t.Fatalf("Movie item was not confirmed: %+v", got)
+	}
+}

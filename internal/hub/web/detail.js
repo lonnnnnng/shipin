@@ -18,6 +18,21 @@ function inferSeason(title) {
  return Math.min(999, Math.max(1, result + digit));
 }
 
+function suggestMediaType() {
+ const kind = (detail?.kind || '').trim();
+ if (kind.includes('电影') || kind.endsWith('片')) return 'movie';
+ if (kind.includes('剧') || kind.includes('动漫') || kind.includes('综艺')) return 'series';
+ const episodes = detailLine?.episodes || [];
+ if (episodes.length === 1 && ['正片','全集','完整版','hd','高清'].includes((episodes[0].name || '').trim().toLowerCase())) return 'movie';
+ return 'series';
+}
+
+function refreshMediaTypeHint() {
+ const choice = $('detailMediaType').value;
+ const guessed = suggestMediaType() === 'movie' ? '电影' : '剧集';
+ $('detailMediaTypeHint').textContent = choice === 'auto' ? '自动识别：' + guessed : (choice === 'movie' ? '电影' : '剧集');
+}
+
 function setPlayerStatus(message, error = false) {
  $('playerStatus').textContent = message;
  $('playerStatus').classList.toggle('error-text', error);
@@ -133,6 +148,8 @@ async function openDetail(video) {
  detailLine = detail.lines.find(line => line.id === video.lineId) || detail.lines[0];
  detailSeason = video.season || inferSeason(detail.title);
  $('detailSeason').value = detailSeason;
+ $('detailMediaType').value = 'auto';
+ refreshMediaTypeHint();
  $('detailLine').replaceChildren(...detail.lines.map(line => { const option=el('option',line.name);option.value=line.id;return option; }));
  $('detailLine').value = detailLine?.id || '';
  playingEpisode = null;
@@ -154,10 +171,11 @@ async function openDetail(video) {
 function selection() {
  const season=Number($('detailSeason').value);
  if(!Number.isInteger(season)||season<1||season>999)throw new Error('季号必须为 1–999 的整数');
- return {sourceId:detail.sourceId,videoId:detail.id,lineId:detailLine?.id || '',season,keys:[...$('episodes').querySelectorAll('input:checked')].map(node => node.value),autoDownload:$('autoDownload').checked,backfill:$('backfill').checked};
+ return {sourceId:detail.sourceId,videoId:detail.id,lineId:detailLine?.id || '',season,mediaType:$('detailMediaType').value,keys:[...$('episodes').querySelectorAll('input:checked')].map(node => node.value),autoDownload:$('autoDownload').checked,backfill:$('backfill').checked};
 }
 
-$('detailLine').onchange=()=>{stopPreview();playingEpisode=null;detailLine=detail.lines.find(line=>line.id===$('detailLine').value);renderEpisodes();highlightPlaying();$('playerEmpty').hidden=false;setPlayerStatus('线路已切换，请重新选择分集。');};
+$('detailLine').onchange=()=>{stopPreview();playingEpisode=null;detailLine=detail.lines.find(line=>line.id===$('detailLine').value);renderEpisodes();highlightPlaying();$('playerEmpty').hidden=false;setPlayerStatus('线路已切换，请重新选择分集。');refreshMediaTypeHint();};
+$('detailMediaType').onchange=refreshMediaTypeHint;
 
 async function detailAction(node, action) {
  node.disabled = true; $('detailActionStatus').hidden = true;

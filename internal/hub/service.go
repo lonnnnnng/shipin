@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"shipin/internal/diskspace"
+	"strings"
 	"sync"
 	"time"
 )
@@ -284,17 +286,70 @@ type Selection struct {
 	LineID       string   `json:"lineId"`
 	Keys         []string `json:"keys"`
 	Season       int      `json:"season"`
+	MediaType    string   `json:"mediaType,omitempty"`
 	AutoDownload bool     `json:"autoDownload"`
 	Backfill     bool     `json:"backfill"`
+}
+
+func normalizeMediaTypeChoice(value string) (string, error) {
+	switch strings.TrimSpace(strings.ToLower(value)) {
+	case "", "auto":
+		return "", nil
+	case MediaTypeSeries, MediaTypeMovie:
+		return strings.TrimSpace(strings.ToLower(value)), nil
+	default:
+		return "", errors.New("媒体类型只能是自动识别、剧集或电影")
+	}
+}
+
+// inferMediaType 用资源站的分类名识别媒体类型；分类名缺失时再看是否只有一个“正片”式条目。
+func inferMediaType(kind, remarks string, epCount int, episodeName string) string {
+	k := strings.TrimSpace(kind)
+	if strings.Contains(k, "电影") || strings.HasSuffix(k, "片") {
+		return MediaTypeMovie
+	}
+	if strings.Contains(k, "剧") || strings.Contains(k, "动漫") || strings.Contains(k, "综艺") {
+		return MediaTypeSeries
+	}
+	name := strings.TrimSpace(strings.ToLower(episodeName))
+	if epCount == 1 && (strings.TrimSpace(remarks) == "正片" || name == "正片" || name == "全集" || name == "完整版" || name == "hd" || name == "高清") {
+		return MediaTypeMovie
+	}
+	return MediaTypeSeries
+}
+
+func resolveMediaType(v Video, eps []Episode, choice string) (string, error) {
+	chosen, err := normalizeMediaTypeChoice(choice)
+	if err != nil || chosen != "" {
+		return chosen, err
+	}
+	name := ""
+	if len(eps) > 0 {
+		name = eps[0].Name
+	}
+	return inferMediaType(v.Kind, v.Remarks, len(eps), name), nil
 }
 
 func validateSelection(sel Selection) error {
 	if sel.SourceID == "" || sel.VideoID == "" || sel.Season < 1 || sel.Season > 999 {
 		return errors.New("请选择影片和有效季号（1–999）")
 	}
+	if _, e := normalizeMediaTypeChoice(sel.MediaType); e != nil {
+		return e
+	}
 	return nil
 }
-func enqueue(st *State, v Video, l Line, eps []Episode, season int) int {
+func enqueue(st *State, v Video, l Line, eps []Episode, season int, mediaType string) int {
+	if mediaType != MediaTypeMovie {
+		mediaType = MediaTypeSeries
+	}
+	mediaDir := st.Settings.MediaDir
+	if mediaType == MediaTypeMovie {
+		mediaDir = st.Settings.MovieDir
+		if mediaDir == "" {
+			mediaDir = filepath.Join(filepath.Dir(st.Settings.MediaDir), "movies")
+		}
+	}
 	n := 0
 	for _, ep := range eps {
 		exists := false
@@ -308,7 +363,7 @@ func enqueue(st *State, v Video, l Line, eps []Episode, season int) int {
 			continue
 		}
 		now := time.Now()
-		st.Jobs = append(st.Jobs, Job{ID: uid(), SourceID: v.SourceID, VideoID: v.ID, Title: v.Title, Year: v.Year, Plot: v.Plot, Poster: v.Poster, LineID: l.ID, Episode: ep, Season: season, Status: "queued", MediaDir: st.Settings.MediaDir, CreatedAt: now, UpdatedAt: now})
+		st.Jobs = append(st.Jobs, Job{ID: uid(), SourceID: v.SourceID, VideoID: v.ID, Title: v.Title, Year: v.Year, Plot: v.Plot, Poster: v.Poster, LineID: l.ID, MediaType: mediaType, Episode: ep, Season: season, Status: "queued", MediaDir: mediaDir, CreatedAt: now, UpdatedAt: now})
 		n++
 	}
 	return n
@@ -338,8 +393,15 @@ func (s *Service) Queue(ctx context.Context, sel Selection) (int, error) {
 	if len(eps) == 0 || len(eps) != len(wanted) {
 		return 0, errors.New("分集清单已变化，请重新打开详情并选择")
 	}
+	mediaType, e := resolveMediaType(v, eps, sel.MediaType)
+	if e != nil {
+		return 0, e
+	}
+	if mediaType == MediaTypeMovie && len(eps) != 1 {
+		return 0, errors.New("电影类型只能选择 1 个分集；多集内容请按剧集下载")
+	}
 	n := 0
-	e = s.Store.Update(func(st *State) error { n = enqueue(st, v, l, eps, sel.Season); return nil })
+	e = s.Store.Update(func(st *State) error { n = enqueue(st, v, l, eps, sel.Season, mediaType); return nil })
 	if e == nil {
 		slog.Info("下载任务已入队", "source_id", sel.SourceID, "requested", len(eps), "queued", n)
 	}
@@ -357,6 +419,10 @@ func (s *Service) AddFollow(ctx context.Context, sel Selection) error {
 	if e != nil {
 		return e
 	}
+	mediaType, e := resolveMediaType(v, l.Episodes, sel.MediaType)
+	if e != nil {
+		return e
+	}
 	backfilled := 0
 	err := s.Store.Update(func(st *State) error {
 		for _, f := range st.Follows {
@@ -369,9 +435,9 @@ func (s *Service) AddFollow(ctx context.Context, sel Selection) error {
 			known = append(known, ep.Key)
 		}
 		now := time.Now()
-		st.Follows = append(st.Follows, Follow{ID: uid(), Video: v, LineID: l.ID, Season: sel.Season, AutoDownload: sel.AutoDownload, Enabled: true, Known: known, CreatedAt: now, LastCheck: now})
+		st.Follows = append(st.Follows, Follow{ID: uid(), Video: v, LineID: l.ID, MediaType: mediaType, Season: sel.Season, AutoDownload: sel.AutoDownload, Enabled: true, Known: known, CreatedAt: now, LastCheck: now})
 		if sel.Backfill {
-			backfilled = enqueue(st, v, l, l.Episodes, sel.Season)
+			backfilled = enqueue(st, v, l, l.Episodes, sel.Season, mediaType)
 		}
 		return nil
 	})
@@ -448,7 +514,7 @@ func (s *Service) checkFollow(ctx context.Context, f Follow) {
 			current.Video = v
 			current.LastError = ""
 			if current.AutoDownload {
-				queuedCount = enqueue(st, v, l, added, current.Season)
+				queuedCount = enqueue(st, v, l, added, current.Season, current.MediaType)
 			}
 			break
 		}

@@ -103,7 +103,7 @@ function renderJobs() {
   const choice=el('label',undefined,'job-choice'),checkbox=el('input');checkbox.type='checkbox';checkbox.value=job.id;checkbox.setAttribute('aria-label','选择 '+job.title+' / '+job.episode.name);
   checkbox.onchange=()=>{if(checkbox.checked)selectedJobIDs.add(job.id);else selectedJobIDs.delete(job.id);updateJobSelection();};choice.append(checkbox);
   const heading=el('div',undefined,'task-heading');heading.append(choice,title);
-  main.append(heading,el('p',job.episode.name+' · 第 '+job.season+' 季'+(job.attempts>1?' · 尝试 '+job.attempts+' 次':''),'task-meta'));
+  main.append(heading,el('p',job.episode.name+' · 第 '+job.season+' 季'+(job.mediaType==='movie'?' · 电影':'')+(job.attempts>1?' · 尝试 '+job.attempts+' 次':''),'task-meta'));
   const metrics=el('div',undefined,'task-metrics');
   if(job.status==='downloading'){
    const merging=job.progress>=0.95&&!job.speed;

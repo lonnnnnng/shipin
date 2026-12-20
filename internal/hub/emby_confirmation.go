@@ -23,6 +23,9 @@ func (s *Service) confirmEmbyMedia(ctx context.Context) {
 			continue
 		}
 		suffix := filepath.Join(filepath.Base(filepath.Dir(filepath.Dir(job.Output))), filepath.Base(filepath.Dir(job.Output)), filepath.Base(job.Output))
+		if isMovieJob(job) {
+			suffix = filepath.Join(filepath.Base(filepath.Dir(job.Output)), filepath.Base(job.Output))
+		}
 		targets = append(targets, embycheck.Target{ID: job.ID, LocalPath: job.Output, Suffix: suffix, Previous: job.EmbyMedia})
 	}
 	if len(targets) == 0 {

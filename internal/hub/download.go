@@ -57,9 +57,27 @@ func safeName(raw string) string {
 	}
 	return v
 }
+func isMovieJob(j Job) bool { return j.MediaType == MediaTypeMovie }
+
 func jobPath(j Job) string {
-	series := safeName(j.Title) + " [" + identity(j.SourceID+":"+j.VideoID) + "]"
-	return filepath.Join(j.MediaDir, series, fmt.Sprintf("Season %02d", j.Season), fmt.Sprintf("%s S%02dE%02d [%s].mp4", safeName(j.Title), j.Season, j.Episode.Number, j.Episode.Key))
+	title := safeName(j.Title)
+	if isMovieJob(j) {
+		name := title
+		if year := strings.TrimSpace(j.Year); year != "" {
+			name = fmt.Sprintf("%s (%s)", title, safeName(year))
+		}
+		return filepath.Join(j.MediaDir, name+" ["+identity(j.SourceID+":"+j.VideoID)+"]", name+".mp4")
+	}
+	series := title + " [" + identity(j.SourceID+":"+j.VideoID) + "]"
+	return filepath.Join(j.MediaDir, series, fmt.Sprintf("Season %02d", j.Season), fmt.Sprintf("%s S%02dE%02d [%s].mp4", title, j.Season, j.Episode.Number, j.Episode.Key))
+}
+
+// jobNFOPath 返回任务对应的 NFO。电影用 movie.nfo，剧集沿用每集同名 .nfo。
+func jobNFOPath(j Job) string {
+	if isMovieJob(j) {
+		return filepath.Join(filepath.Dir(jobPath(j)), "movie.nfo")
+	}
+	return strings.TrimSuffix(jobPath(j), ".mp4") + ".nfo"
 }
 func probe(ctx context.Context, bin, path string) error {
 	info, e := os.Stat(path)
@@ -359,6 +377,19 @@ func writeReceiptNoClobber(path string, value receipt) error {
 	return d.Sync()
 }
 func writeNFO(j Job) error {
+	if isMovieJob(j) {
+		type movieNFO struct {
+			XMLName xml.Name `xml:"movie"`
+			Title   string   `xml:"title"`
+			Year    string   `xml:"year,omitempty"`
+			Plot    string   `xml:"plot"`
+		}
+		data, e := xml.MarshalIndent(movieNFO{Title: j.Title, Year: j.Year, Plot: j.Plot}, "", "  ")
+		if e != nil {
+			return e
+		}
+		return atomicWrite(jobNFOPath(j), append([]byte(xml.Header), data...), 0644)
+	}
 	// long: 资源站的 Plot 是整部剧的简介，不能当成每一集的分集简介写进 episode NFO。
 	// 写了会让 Emby 的本地 NFO 元数据覆盖 TheTVDB 的逐集简介，分集简介交给在线元数据即可。
 	type episodeNFO struct {
@@ -379,7 +410,7 @@ func writeNFO(j Job) error {
 		return e
 	}
 	dest := jobPath(j)
-	if e = atomicWrite(strings.TrimSuffix(dest, ".mp4")+".nfo", append([]byte(xml.Header), ep...), 0644); e != nil {
+	if e = atomicWrite(jobNFOPath(j), append([]byte(xml.Header), ep...), 0644); e != nil {
 		return e
 	}
 	show, e := xml.MarshalIndent(showNFO{Title: j.Title, Year: j.Year, Plot: j.Plot}, "", "  ")

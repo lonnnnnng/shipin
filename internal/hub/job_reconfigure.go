@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -48,7 +49,11 @@ func requireUnpublishedJob(job Job) error {
 	}
 	defer root.Close()
 	// long: 发布成功但状态保存失败时任务仍可能显示失败；同时检查 MP4、收据和 NFO，避免校正季号后遗留无法管理的旧媒体。
-	for _, name := range []string{media, media + ".moviehub.json", strings.TrimSuffix(media, ".mp4") + ".nfo"} {
+	nfo := strings.TrimSuffix(media, ".mp4") + ".nfo"
+	if isMovieJob(job) {
+		nfo = filepath.Join(filepath.Dir(media), "movie.nfo")
+	}
+	for _, name := range []string{media, media + ".moviehub.json", nfo} {
 		if err := checkJobFile(root, name); err != nil {
 			return err
 		}

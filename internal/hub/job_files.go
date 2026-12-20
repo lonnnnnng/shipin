@@ -61,7 +61,11 @@ func removeJobFiles(job Job) (bool, error) {
 		return false, errors.New("无法打开媒体目录，未删除任务文件")
 	}
 	defer root.Close()
-	nfo, proof := strings.TrimSuffix(media, ".mp4")+".nfo", media+".moviehub.json"
+	nfo := strings.TrimSuffix(media, ".mp4") + ".nfo"
+	if isMovieJob(job) {
+		nfo = filepath.Join(filepath.Dir(media), "movie.nfo")
+	}
+	proof := media + ".moviehub.json"
 	// long: 只处理本集及本任务的临时目录；共享 tvshow.nfo 和其他集的文件必须保留。
 	for _, name := range []string{media, nfo, proof, temporary} {
 		if err := checkJobFile(root, name); err != nil {

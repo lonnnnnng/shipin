@@ -9,7 +9,7 @@ Release 提供 Linux `amd64`、`arm64` 程序，运行机需要 FFmpeg 和 FFpro
 构建机需要 Go 1.25+：
 
 ```bash
-SHIPIN_VERSION=v0.5.1 ./scripts/build-linux.sh
+SHIPIN_VERSION=v0.6.0 ./scripts/build-linux.sh
 (cd dist && shasum -a 256 -c SHA256SUMS)
 ```
 

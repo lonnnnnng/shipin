@@ -1,15 +1,22 @@
 package hub
 
 import (
+	"path/filepath"
 	"shipin/internal/embycheck"
 	"time"
 )
 
 const SourceListURL = "https://gh-proxy.com/https://raw.githubusercontent.com/lonnnnnng/resources/main/dist/video/lite.json"
 
+const (
+	MediaTypeSeries = "series"
+	MediaTypeMovie  = "movie"
+)
+
 type Settings struct {
 	SourceURL    string `json:"sourceUrl"`
 	MediaDir     string `json:"mediaDir"`
+	MovieDir     string `json:"movieDir"`
 	FFmpeg       string `json:"ffmpeg"`
 	FFprobe      string `json:"ffprobe"`
 	Workers      int    `json:"workers"`
@@ -66,6 +73,7 @@ type Follow struct {
 	ID           string `json:"id"`
 	Video        Video  `json:"video"`
 	LineID       string `json:"lineId"`
+	MediaType    string `json:"mediaType,omitempty"`
 	Season       int    `json:"season"`
 	AutoDownload bool   `json:"autoDownload"`
 	Enabled      bool   `json:"enabled"`
@@ -87,6 +95,7 @@ type Job struct {
 	// long: 海报随任务保存，下载完成后不必为每一集重新请求资源站详情。
 	Poster          string           `json:"poster,omitempty"`
 	LineID          string           `json:"lineId"`
+	MediaType       string           `json:"mediaType,omitempty"`
 	Episode         Episode          `json:"episode"`
 	Season          int              `json:"season"`
 	Status          string           `json:"status"`
@@ -127,7 +136,7 @@ type State struct {
 }
 
 func defaultState(mediaDir string) State {
-	return State{Version: 1, Settings: Settings{SourceURL: SourceListURL, MediaDir: mediaDir,
+	return State{Version: 1, Settings: Settings{SourceURL: SourceListURL, MediaDir: mediaDir, MovieDir: filepath.Join(filepath.Dir(mediaDir), "movies"),
 		FFmpeg: "ffmpeg", FFprobe: "ffprobe", Workers: 2, Threads: 8,
 		MaxAttempts: 3, CheckMinutes: 30}, Sources: []Source{}, Follows: []Follow{}, Jobs: []Job{}}
 }

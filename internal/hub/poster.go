@@ -19,7 +19,12 @@ import (
 
 const maxPosterBytes = 8 << 20
 
-func posterSeries(j Job) string { return filepath.Dir(filepath.Dir(jobPath(j))) }
+func posterSeries(j Job) string {
+	if isMovieJob(j) {
+		return filepath.Dir(jobPath(j))
+	}
+	return filepath.Dir(filepath.Dir(jobPath(j)))
+}
 
 func (s *Service) posterLoop() {
 	// long: 海报独立于下载队列重试，图片站故障不能把已合成的 MP4 判为下载失败。
@@ -112,7 +117,11 @@ func posterTargets(jobs []Job) (*os.Root, []string, error) {
 			root.Close()
 			return nil, nil, errors.New("已完成媒体不可读取，未写入海报")
 		}
-		for _, dir := range []string{filepath.Dir(filepath.Dir(media)), filepath.Dir(media)} {
+		dirs := []string{filepath.Dir(filepath.Dir(media)), filepath.Dir(media)}
+		if isMovieJob(j) {
+			dirs = []string{filepath.Dir(media)}
+		}
+		for _, dir := range dirs {
 			if seen[dir] {
 				continue
 			}
@@ -123,7 +132,7 @@ func posterTargets(jobs []Job) (*os.Root, []string, error) {
 				return nil, nil, err
 			}
 			// long: Emby 也支持把季海报放在剧目录，不能用站源图片覆盖这种手工设置。
-			if !exists && dir == filepath.Dir(media) {
+			if !exists && !isMovieJob(j) && dir == filepath.Dir(media) {
 				exists, err = hasPosterNamed(root, filepath.Dir(dir), []string{fmt.Sprintf("season%02d-poster", j.Season)})
 				if err != nil {
 					root.Close()

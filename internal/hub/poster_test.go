@@ -31,7 +31,7 @@ func TestQueueSnapshotsPoster(t *testing.T) {
 	st := defaultState(t.TempDir())
 	v := Video{ID: "video", SourceID: "source", Title: "测试剧", Poster: "https://image.example/poster.jpg"}
 	ep := Episode{Key: "ep", Number: 1}
-	if enqueue(&st, v, Line{ID: "line"}, []Episode{ep}, 1) != 1 || st.Jobs[0].Poster != v.Poster {
+	if enqueue(&st, v, Line{ID: "line"}, []Episode{ep}, 1, MediaTypeSeries) != 1 || st.Jobs[0].Poster != v.Poster {
 		t.Fatal("入队未保留站源海报")
 	}
 }

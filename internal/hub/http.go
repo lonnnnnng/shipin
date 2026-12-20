@@ -159,6 +159,17 @@ func validSettings(c *Settings) error {
 		return errors.New("媒体目录无效")
 	}
 	c.MediaDir = abs
+	if strings.TrimSpace(c.MovieDir) == "" {
+		c.MovieDir = filepath.Join(filepath.Dir(c.MediaDir), "movies")
+	}
+	movieAbs, e := filepath.Abs(c.MovieDir)
+	if e != nil {
+		return errors.New("电影目录无效")
+	}
+	c.MovieDir = movieAbs
+	if c.MovieDir == c.MediaDir || strings.HasPrefix(c.MovieDir, c.MediaDir+string(filepath.Separator)) {
+		return errors.New("电影目录不能位于媒体目录内，请为电影单独指向 Emby 的电影库目录")
+	}
 	c.SourceURL = SourceListURL
 	if c.EmbyURL != "" {
 		c.EmbyURL, e = embyServerURL(c.EmbyURL)
