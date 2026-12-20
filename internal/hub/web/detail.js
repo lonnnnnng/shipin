@@ -207,7 +207,9 @@ $('queueEpisodes').onclick = () => detailAction($('queueEpisodes'), async () => 
  const chosen = selection();
  if (!chosen.keys.length) throw new Error('请先勾选要下载的分集');
  const result = await api('jobs', chosen);
- $('detailDialog').close(); navigate('/jobs.html', '已加入 ' + result.queued + ' 集；已有任务会自动去重');
+ $('detailDialog').close();
+ notice('已加入 ' + result.queued + ' 集下载；已有任务会自动去重');
+ await refresh();
 });
 $('addFollow').onclick = () => detailAction($('addFollow'), async () => {
  await api('follows', selection()); $('detailDialog').close(); navigate('/follows.html', '已加入追更');

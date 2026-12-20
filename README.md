@@ -30,7 +30,7 @@ mkdir shipin-quickstart
 cd shipin-quickstart
 set -euo pipefail
 
-version=v0.6.0
+version=v0.6.1
 case "$(uname -m)" in
   x86_64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
@@ -123,7 +123,7 @@ shipin/
 go test ./...
 go test -race ./...
 go vet ./...
-SHIPIN_VERSION=v0.6.0 ./scripts/build-linux.sh
+SHIPIN_VERSION=v0.6.1 ./scripts/build-linux.sh
 ```
 
 发布由正式版本标签触发 GitHub Actions。流水线检查代码、构建双架构程序、生成 SHA256 校验文件，先上传草稿并回验，再公开 Release 并再次下载核验。完整步骤见[发版流程](docs/release.md)。发布与更新生产服务器是两个独立操作。

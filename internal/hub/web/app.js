@@ -37,7 +37,7 @@ function icon(name) {
 }
 function setButtonIcon(node, name, label) {node.replaceChildren(icon(name));node.classList.add('icon-button');node.title=label;node.setAttribute('aria-label',label);}
 function iconButton(name, label, action) {const node=button('',action);setButtonIcon(node,name,label);return node;}
-function navigate(path, message) { if (message) sessionStorage.setItem('shipinNotice', message); window.location.href = path; }
+function navigate(path, message) { if (message) sessionStorage.setItem('shipinNotice', message); saveViewState(); window.location.href = path; }
 const flash = sessionStorage.getItem('shipinNotice');
 if (flash) { sessionStorage.removeItem('shipinNotice'); notice(flash); }
 function empty(target,text) { target.replaceChildren(el('div',text,'empty')); }
@@ -211,6 +211,55 @@ if ($('goHome')) $('goHome').onclick=()=>{page=1;homeTypeID='';loadHome();};
 if ($('reloadHome')) $('reloadHome').onclick=()=>act($('reloadHome'),async()=>{page=1;homeCache=null;await loadHome();});
 if ($('previousPage')) $('previousPage').onclick=()=>{if(page>1){page--;collectionMode==='home'?loadHome():search();}};
 if ($('nextPage')) $('nextPage').onclick=()=>{page++;collectionMode==='home'?loadHome():search();};
+// long: 菜单是独立 HTML，跨页用 sessionStorage 留一份上一页的数据快照；回到页面先即时渲染，再静默刷新。
+const LAST_SNAPSHOT_KEY = 'shipin:lastSnapshot';
+function saveViewState() {
+ try { if (snapshot) sessionStorage.setItem(LAST_SNAPSHOT_KEY, JSON.stringify(snapshot)); } catch {}
+ try {
+  sessionStorage.setItem('shipin:view:' + currentPage, JSON.stringify({
+   page, lastSearch, collectionMode, homeTypeID, homeSourceID, homeInitialized, homeClasses, homeCache, searchCache, scrollY: window.scrollY
+  }));
+ } catch {}
+}
+function restoreViewState() {
+ try { const cached = JSON.parse(sessionStorage.getItem(LAST_SNAPSHOT_KEY) || 'null'); if (cached) snapshot = cached; } catch {}
+ let saved = null;
+ try { saved = JSON.parse(sessionStorage.getItem('shipin:view:' + currentPage) || 'null'); } catch {}
+ if (saved) {
+  page = Number(saved.page) || 1;
+  lastSearch = saved.lastSearch || undefined;
+  collectionMode = saved.collectionMode === 'search' ? 'search' : 'home';
+  homeTypeID = saved.homeTypeID || '';
+  homeSourceID = saved.homeSourceID || '';
+  homeInitialized = !!saved.homeInitialized;
+  homeClasses = Array.isArray(saved.homeClasses) ? saved.homeClasses : [];
+  homeCache = saved.homeCache || undefined;
+  searchCache = saved.searchCache || undefined;
+ }
+ if (snapshot) {
+  if (currentPage === 'search') {
+   updateSources();
+   if (saved && collectionMode === 'home' && homeInitialized && homeCache) loadHome();
+   else if (saved && collectionMode === 'search' && searchCache && lastSearch) restoreSearchView();
+  } else {
+   if (currentPage === 'settings' && !settingsLoaded) loadSettings();
+   render();
+  }
+ }
+ if (saved && saved.scrollY) requestAnimationFrame(() => window.scrollTo(0, saved.scrollY));
+}
+function restoreSearchView() {
+ $('homeCategories').hidden = true; $('goHome').hidden = false; $('reloadHome').hidden = true;
+ $('keyword').value = lastSearch.q || '';
+ if (lastSearch.sourceId) $('searchSource').value = lastSearch.sourceId;
+ $('resultsTitle').textContent = '搜索“' + lastSearch.q + '”';
+ const visible = searchCache.videos.slice((page - 1) * collectionPageSize, page * collectionPageSize);
+ showCollection(visible, '没有找到剧集，可以换个剧名或资源站再试');
+ $('searchSummary').textContent = '已载入 ' + searchCache.videos.length + ' 条结果';
+ const errors = Object.keys(searchCache.errors || {});
+ $('searchErrors').textContent = errors.length ? errors.length + ' 个资源站未响应：' + errors.join('、') : '';
+ updateCollectionPagination(searchCache, page, visible.length);
+}
 function renderFollows(){const root=$('followList');root.replaceChildren();if(!snapshot.state.follows.length){empty(root,'还没有追更，打开剧集详情后选择“加入追更”');return;}snapshot.state.follows.forEach(f=>{const row=el('article',undefined,'follow-row'),main=el('div',undefined,'follow-main');main.append(el('h3',f.video.title),el('p',f.video.sourceName+' / 第 '+f.season+' 季 / '+f.known.length+' 集已记录 / 累计发现 '+f.newCount+' 集更新'),el('p','上次检查：'+new Date(f.lastCheck).toLocaleString()));if(f.lastError)main.append(el('p',f.lastError,'error-text'));const actions=el('div',undefined,'actions');const action=(name,cmd)=>actions.append(button(name,async()=>{await api('follows/'+f.id+'/'+cmd,{});await refresh();}));actions.append(button('查看分集',()=>openDetail({sourceId:f.video.sourceId,id:f.video.id,season:f.season,lineId:f.lineId})));action(f.autoDownload?'自动下载：开':'自动下载：关','auto');action(f.enabled?'暂停追更':'恢复追更','toggle');actions.append(button('移除',async()=>{if(confirm('移除此剧的追更？下载任务和文件会保留。')){await api('follows/'+f.id+'/remove',{});await refresh();}}));row.append(main,el('span',f.enabled?'追更中':'已暂停','badge'),actions);root.append(row);});}
 function renderSources(){
  const root=$('sourceList'), sources=snapshot.state.sources;root.replaceChildren();
@@ -288,4 +337,6 @@ function renderSourcesLive(event) {
 }
 if ($('checkFollows')) $('checkFollows').onclick=()=>act($('checkFollows'),async()=>{await api('follows/check',{});await refresh();notice('追更检查完成，个别站源失败可在对应剧目查看');});
 if ($('scanEmby')) $('scanEmby').onclick=()=>act($('scanEmby'),async()=>{await api('emby/scan',{});await refresh();notice('已安排媒体库扫描，稍后查看扫描结果');});
+window.addEventListener('pagehide', saveViewState);
+setTimeout(restoreViewState, 0);
 refresh();setInterval(refresh,4000);
