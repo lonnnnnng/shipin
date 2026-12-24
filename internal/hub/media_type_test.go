@@ -63,8 +63,11 @@ func TestMovieJobPathAndNFO(t *testing.T) {
 	if err := xml.Unmarshal(data, &nfo); err != nil {
 		t.Fatal(err)
 	}
-	if nfo.Title != "三大队" || nfo.Year != "2023" || nfo.Plot != "电影简介" || !strings.Contains(string(data), "<movie>") {
+	if nfo.Title != "三大队" || nfo.Year != "2023" || !strings.Contains(string(data), "<movie>") {
 		t.Fatalf("电影 NFO 内容不对：%s", data)
+	}
+	if nfo.Plot != "" || strings.Contains(string(data), "<plot") {
+		t.Fatalf("电影 NFO 不应写站源简介，简介交给 Emby 刮削：%s", data)
 	}
 	if _, err := os.Stat(filepath.Join(filepath.Dir(path), "tvshow.nfo")); !os.IsNotExist(err) {
 		t.Fatalf("电影不应写 tvshow.nfo: %v", err)

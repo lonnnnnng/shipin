@@ -50,3 +50,33 @@ func TestWriteNFOEpisodeDoesNotUseSeriesPlot(t *testing.T) {
 		t.Fatalf("剧集 NFO 应保留剧集简介: %s", showNFO)
 	}
 }
+
+func TestTitleStripsUnicodeFormatCharacters(t *testing.T) {
+	if got := stripFormatChars("神探之痕迹\u200e"); got != "神探之痕迹" {
+		t.Fatalf("stripFormatChars 未去掉 U+200E: %q", got)
+	}
+	if got := safeName("神探之痕迹\u200e"); got != "神探之痕迹" {
+		t.Fatalf("safeName 未去掉 U+200E: %q", got)
+	}
+	v := parseVideo(Source{ID: "source"}, vodRecord{ID: "1", Title: "神探之痕迹\u200e"})
+	if v.Title != "神探之痕迹" {
+		t.Fatalf("parseVideo 未清理标题格式字符: %q", v.Title)
+	}
+	j := Job{Title: "神探之痕迹\u200e", Year: "2026", MediaType: MediaTypeMovie, MediaDir: t.TempDir()}
+	if strings.Contains(jobPath(j), "\u200e") {
+		t.Fatalf("jobPath 仍含 U+200E: %q", jobPath(j))
+	}
+	if err := os.MkdirAll(filepath.Dir(jobPath(j)), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeNFO(j); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(jobPath(j)), "movie.nfo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "\u200e") || !strings.Contains(string(data), "<title>神探之痕迹</title>") {
+		t.Fatalf("movie.nfo 标题仍含格式字符: %s", data)
+	}
+}

@@ -90,8 +90,7 @@ func (s *Service) Start() error {
 	slog.Info("后台调度已启动", "recovered_jobs", recovered)
 	s.wg.Add(1)
 	go func() { defer s.wg.Done(); s.cleanupLoop() }()
-	s.wg.Add(1)
-	go func() { defer s.wg.Done(); s.posterLoop() }()
+	// 海报与简介交给 Emby 的在线元数据刮削，不再启动站源海报补齐循环。
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()

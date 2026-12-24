@@ -37,7 +37,19 @@ func command(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	cmd.WaitDelay = 3 * time.Second
 	return cmd
 }
+
+// stripFormatChars 去掉 Unicode 格式字符（Cf，如 U+200E），避免不可见字符进入标题、路径和 NFO。
+func stripFormatChars(raw string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, raw)
+}
+
 func safeName(raw string) string {
+	raw = stripFormatChars(raw)
 	var b strings.Builder
 	n := 0
 	for _, r := range raw {
@@ -377,14 +389,15 @@ func writeReceiptNoClobber(path string, value receipt) error {
 	return d.Sync()
 }
 func writeNFO(j Job) error {
+	title := stripFormatChars(j.Title)
 	if isMovieJob(j) {
+		// 简介交给 Emby 的在线元数据刮削；站源 Plot 常为空或被截断，写入 movie.nfo 会盖掉 Emby 的完整概述。
 		type movieNFO struct {
 			XMLName xml.Name `xml:"movie"`
 			Title   string   `xml:"title"`
 			Year    string   `xml:"year,omitempty"`
-			Plot    string   `xml:"plot"`
 		}
-		data, e := xml.MarshalIndent(movieNFO{Title: j.Title, Year: j.Year, Plot: j.Plot}, "", "  ")
+		data, e := xml.MarshalIndent(movieNFO{Title: title, Year: j.Year}, "", "  ")
 		if e != nil {
 			return e
 		}
@@ -405,7 +418,7 @@ func writeNFO(j Job) error {
 		Year    string   `xml:"year,omitempty"`
 		Plot    string   `xml:"plot"`
 	}
-	ep, e := xml.MarshalIndent(episodeNFO{Title: j.Episode.Name, Show: j.Title, Season: j.Season, Episode: j.Episode.Number}, "", "  ")
+	ep, e := xml.MarshalIndent(episodeNFO{Title: j.Episode.Name, Show: title, Season: j.Season, Episode: j.Episode.Number}, "", "  ")
 	if e != nil {
 		return e
 	}
@@ -413,7 +426,7 @@ func writeNFO(j Job) error {
 	if e = atomicWrite(jobNFOPath(j), append([]byte(xml.Header), ep...), 0644); e != nil {
 		return e
 	}
-	show, e := xml.MarshalIndent(showNFO{Title: j.Title, Year: j.Year, Plot: j.Plot}, "", "  ")
+	show, e := xml.MarshalIndent(showNFO{Title: title, Year: j.Year, Plot: j.Plot}, "", "  ")
 	if e != nil {
 		return e
 	}

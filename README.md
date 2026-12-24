@@ -2,7 +2,7 @@
 
 从资源站找剧、追更、下载，到整理媒体并交给 Emby 播放。
 
-shipin 是面向个人与家庭局域网的影视下载管理服务，使用 Go 编写，Web 管理台随程序一起发布。资源站提供 HLS，shipin 下载并封装为 MP4，生成剧集元数据和海报，随后通知 Emby 扫描共享媒体目录。
+shipin 是面向个人与家庭局域网的影视下载管理服务，使用 Go 编写，Web 管理台随程序一起发布。资源站提供 HLS，shipin 下载并封装为 MP4，写入 NFO 标题和年份，海报与简介交给 Emby 刮削，随后通知 Emby 扫描共享媒体目录。
 
 [下载正式版](https://github.com/lonnnnnng/shipin/releases/latest) · [Linux 部署](docs/linux-deployment.md) · [服务与升级](docs/service-management.md) · [发版流程](docs/release.md) · [反馈问题](https://github.com/lonnnnnng/shipin/issues)
 
@@ -13,7 +13,7 @@ shipin 是面向个人与家庭局域网的影视下载管理服务，使用 Go 
 - **资源站聚合**：导入 JSON 站源，检测连通性与搜索能力，选择默认源，搜索影片和查看分集。
 - **自动追更**：按计划检查新集，可自动下载，也可仅记录更新。
 - **下载队列**：限制同时下载数量和分片并发，支持暂停、继续、重试、换线路、校正季号，以及批量管理。
-- **媒体整理**：调用 FFmpeg 复制媒体流并封装 MP4，由 FFprobe 校验，按剧名与季度归档，补全 NFO 和海报。
+- **媒体整理**：调用 FFmpeg 复制媒体流并封装 MP4，由 FFprobe 校验，按剧名与季度归档，写入 NFO 标题和年份，海报与简介交给 Emby 刮削。
 - **Emby 入库**：发布媒体后请求扫描，继续检查 Emby 是否已识别为本地 `File` 媒体源。
 - **运维**：JSON 状态持久化、磁盘空间保护、临时文件清理、systemd 管理、校验后升级和失败回滚。
 
@@ -30,7 +30,7 @@ mkdir shipin-quickstart
 cd shipin-quickstart
 set -euo pipefail
 
-version=v0.6.2
+version=v0.6.3
 case "$(uname -m)" in
   x86_64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
@@ -123,7 +123,7 @@ shipin/
 go test ./...
 go test -race ./...
 go vet ./...
-SHIPIN_VERSION=v0.6.2 ./scripts/build-linux.sh
+SHIPIN_VERSION=v0.6.3 ./scripts/build-linux.sh
 ```
 
 发布由正式版本标签触发 GitHub Actions。流水线检查代码、构建双架构程序、生成 SHA256 校验文件，先上传草稿并回验，再公开 Release 并再次下载核验。完整步骤见[发版流程](docs/release.md)。发布与更新生产服务器是两个独立操作。

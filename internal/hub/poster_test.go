@@ -192,7 +192,7 @@ func TestDeleteWhilePosterDownloadsDoesNotPublish(t *testing.T) {
 	}
 }
 
-func TestPosterWorkerStopsWithService(t *testing.T) {
+func TestServiceDoesNotStartPosterWorker(t *testing.T) {
 	s, _ := jobFilesFixture(t)
 	entered := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -213,14 +213,14 @@ func TestPosterWorkerStopsWithService(t *testing.T) {
 	}
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("启动后没有自动补图")
+		t.Fatal("Service.Start 不应再启动 shipin 海报补齐：海报交给 Emby 刮削")
+	case <-time.After(500 * time.Millisecond):
 	}
 	done := make(chan struct{})
 	go func() { s.Close(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
-		t.Fatal("关闭服务没有取消补图请求")
+		t.Fatal("关闭服务超时")
 	}
 }

@@ -373,7 +373,7 @@ func episodeNumber(name string, index int) int {
 	return index + 1
 }
 func parseVideo(s Source, r vodRecord) Video {
-	v := Video{SourceID: s.ID, SourceName: s.Name, ID: string(r.ID), Title: html.UnescapeString(r.Title), Kind: r.Kind, Year: string(r.Year), Remarks: r.Remarks, Poster: r.Poster, Plot: html.UnescapeString(tags.ReplaceAllString(r.Plot, "")), Lines: []Line{}}
+	v := Video{SourceID: s.ID, SourceName: s.Name, ID: string(r.ID), Title: stripFormatChars(html.UnescapeString(r.Title)), Kind: r.Kind, Year: string(r.Year), Remarks: r.Remarks, Poster: r.Poster, Plot: html.UnescapeString(tags.ReplaceAllString(r.Plot, "")), Lines: []Line{}}
 	names := strings.Split(strings.NewReplacer("|||", "$$$", ",", "$$$").Replace(r.From), "$$$")
 	occurrences := map[string]int{}
 	for i, group := range strings.Split(r.URLs, "$$$") {
