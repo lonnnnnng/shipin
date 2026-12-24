@@ -113,7 +113,7 @@ mkdir shipin-quickstart
 cd shipin-quickstart
 set -euo pipefail
 
-version=v0.6.3
+version=v0.6.4
 case "$(uname -m)" in
   x86_64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
@@ -268,8 +268,8 @@ shipin/
 ### NFO 与 Emby 刮削
 
 - `movie.nfo` 只写 `<title>` 和 `<year>`，**不写 `<plot>`**。
-- 分集 `.nfo` 写 `episodedetails`：分集标题、剧名、季号和集号；剧集根 `tvshow.nfo` 写剧名、年份和剧集简介。
-- v0.6.3 起不再由 shipin 下载海报，也不把站源的低质量简介写进电影 NFO；海报、背景、简介、演员等交给 Emby 的在线元数据刮削。源站简介只保留在 `tvshow.nfo`。
+- 分集 `.nfo` 写 `episodedetails`：剧名、季号和集号，**不写站源分集标题和 `<plot>`**；剧集根 `tvshow.nfo` 只写剧名、年份，**不写 `<plot>`**。
+- v0.6.3 起不再由 shipin 下载海报，也不把站源的低质量简介写进电影 NFO；v0.6.4 起剧集 NFO 也不再写站源 plot 与占位分集标题。海报、背景、简介、分集标题、演员等交给 Emby 的在线元数据刮削。
 - 无匹配、无中文资料或字段缺失时 Emby 可能没有可刮的数据，这时才需要人工补全。
 
 ## Emby 入库
@@ -356,8 +356,8 @@ shipin/
 **Emby 一直 `waiting`？**
 确认 Emby 和 shipin 看到的是同一个挂载路径、Emby 能读文件、媒体库类型正确（电影库/剧集库）；等 10 分钟会转 `error` 提示。可点手动扫描或到 Emby 手动刷新媒体库。
 
-**为什么新电影没封面、没简介？**
-v0.6.3 起海报和简介交给 Emby 的在线元数据刮削，不再由 shipin 下载/写入。先确认 Emby 已匹配到影片；匹配不到或没有中文资料时需手动补。也可检查 `movie.nfo` 只有 title/year 是否符合预期。
+**为什么新电影/剧集没封面、没简介？**
+v0.6.3 起电影、v0.6.4 起剧集的海报和简介交给 Emby 的在线元数据刮削，不再由 shipin 下载/写入；分集标题也由 Emby 刮削。先确认 Emby 已匹配到影片；匹配不到或没有中文资料时需手动补。也可检查 `movie.nfo` / `tvshow.nfo` 只有 title/year 是否符合预期。
 
 **在浏览器里看不了 HLS 预览？**
 浏览器预览直接访问站源，可能被站源跨域策略或你的网络阻断；换站源、线路或客户端重试。下载后的文件由 Emby 或 `/api/jobs/{id}/media` 本地播放。
@@ -384,7 +384,7 @@ systemd 用户服务的 `ExecStart` 在 `~/.config/systemd/user/shipin.service`�
 go test ./...
 go test -race ./...
 go vet ./...
-SHIPIN_VERSION=v0.6.3 ./scripts/build-linux.sh
+SHIPIN_VERSION=v0.6.4 ./scripts/build-linux.sh
 ```
 
 `SHIPIN_VERSION` 通过 `-ldflags` 注入 `shipin/internal/hub.Version`（默认 `dev`），健康检查会据此确认升级后运行的是新进程；`SHIPIN_RELEASE_TIME` 可注入发行时间。

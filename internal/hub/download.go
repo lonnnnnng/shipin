@@ -403,22 +403,21 @@ func writeNFO(j Job) error {
 		}
 		return atomicWrite(jobNFOPath(j), append([]byte(xml.Header), data...), 0644)
 	}
-	// long: 资源站的 Plot 是整部剧的简介，不能当成每一集的分集简介写进 episode NFO。
-	// 写了会让 Emby 的本地 NFO 元数据覆盖 TheTVDB 的逐集简介，分集简介交给在线元数据即可。
+	// long: 分集标题和分集简介都交给 Emby 的在线元数据刮削。站源的分集名常只是「第01集」占位名，
+	// 写进 episode NFO 的 <title> 会把 TheTVDB/TheMovieDb 的正式分集名覆盖掉。
 	type episodeNFO struct {
 		XMLName xml.Name `xml:"episodedetails"`
-		Title   string   `xml:"title"`
 		Show    string   `xml:"showtitle"`
 		Season  int      `xml:"season"`
 		Episode int      `xml:"episode"`
 	}
+	// long: 站源 Plot 是整部剧的简介，常被截断；写 tvshow.nfo 会覆盖 Emby 在线元数据的完整概述。
 	type showNFO struct {
 		XMLName xml.Name `xml:"tvshow"`
 		Title   string   `xml:"title"`
 		Year    string   `xml:"year,omitempty"`
-		Plot    string   `xml:"plot"`
 	}
-	ep, e := xml.MarshalIndent(episodeNFO{Title: j.Episode.Name, Show: title, Season: j.Season, Episode: j.Episode.Number}, "", "  ")
+	ep, e := xml.MarshalIndent(episodeNFO{Show: title, Season: j.Season, Episode: j.Episode.Number}, "", "  ")
 	if e != nil {
 		return e
 	}
@@ -426,7 +425,7 @@ func writeNFO(j Job) error {
 	if e = atomicWrite(jobNFOPath(j), append([]byte(xml.Header), ep...), 0644); e != nil {
 		return e
 	}
-	show, e := xml.MarshalIndent(showNFO{Title: title, Year: j.Year, Plot: j.Plot}, "", "  ")
+	show, e := xml.MarshalIndent(showNFO{Title: title, Year: j.Year}, "", "  ")
 	if e != nil {
 		return e
 	}

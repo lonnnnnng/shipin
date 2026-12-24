@@ -8,10 +8,11 @@ import (
 	"testing"
 )
 
-func TestWriteNFOEpisodeDoesNotUseSeriesPlot(t *testing.T) {
+func TestWriteNFOEpisodeLeavesScrapedFieldsToEmby(t *testing.T) {
 	j := Job{
 		Title:    "测试剧",
 		Plot:     "这是整部剧的简介，不是某一集的简介",
+		Year:     "2026",
 		Season:   1,
 		Episode:  Episode{Key: "ep-one", Name: "第01集", Number: 1},
 		MediaDir: t.TempDir(),
@@ -35,8 +36,8 @@ func TestWriteNFOEpisodeDoesNotUseSeriesPlot(t *testing.T) {
 	if err := xml.Unmarshal(episodeNFO, &episode); err != nil {
 		t.Fatal(err)
 	}
-	if episode.Title != "第01集" {
-		t.Fatalf("分集 NFO 的 title 丢失: %q", episode.Title)
+	if episode.Title != "" || strings.Contains(string(episodeNFO), "<title>") {
+		t.Fatalf("分集 NFO 不应写入站源占位标题: %s", episodeNFO)
 	}
 	if episode.Plot != "" || strings.Contains(string(episodeNFO), "<plot>") {
 		t.Fatalf("分集 NFO 不应写入剧集级 plot: %s", episodeNFO)
@@ -46,8 +47,11 @@ func TestWriteNFOEpisodeDoesNotUseSeriesPlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(showNFO), "<plot>这是整部剧的简介，不是某一集的简介</plot>") {
-		t.Fatalf("剧集 NFO 应保留剧集简介: %s", showNFO)
+	if strings.Contains(string(showNFO), "<plot>") {
+		t.Fatalf("tvshow NFO 不应写入站源剧集简介: %s", showNFO)
+	}
+	if !strings.Contains(string(showNFO), "<tvshow>") || !strings.Contains(string(showNFO), "<title>测试剧</title>") || !strings.Contains(string(showNFO), "<year>2026</year>") {
+		t.Fatalf("tvshow NFO 应保留剧名和结构: %s", showNFO)
 	}
 }
 
