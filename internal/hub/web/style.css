@@ -110,7 +110,7 @@ h1, h2, h3 { line-height: 1.3; }
 .task-main, .follow-main { flex: 1; min-width: 0; }
 .task h3, .follow-row h3 { margin: 0 0 4px; overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
 .task p, .follow-row p { margin: 2px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-/* long: 筛选固定在工作区顶端；任务按三列排布，剧集与状态在上、传输信息与操作在下，减少横向留白。 */
+/* 列头与列表行共用轨道，避免不同状态的操作按钮挤偏其他列。 */
 .jobs-toolbar { position: sticky; top: 0; z-index: 2; min-height: 56px; padding: 10px 0; margin: -10px 0 0; border-bottom: 1px solid var(--line); background: #f2f5f4; }
 .jobs-toolbar .section-head { flex-wrap: wrap; margin-bottom: 8px; }
 .job-batch-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding-top: 8px; border-top: 1px solid var(--line); }
@@ -127,26 +127,39 @@ h1, h2, h3 { line-height: 1.3; }
 .job-filters { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .job-filters input { width: 180px; }
 .job-filters input, .job-filters select { height: 34px; padding: 5px 9px; font-size: 12px; }
-.job-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding-top: 8px; }
-.task { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; align-items: center; gap: 8px 12px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
-.task-main { grid-row: 1; grid-column: 1; }
-.task-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.task-heading h3 { min-width: 0; }
+.queue-tools, #jobQuickFilters { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
+.queue-tools { justify-content:space-between; margin:6px 0; }
+.queue-tools select, #jobQuickFilters button { width:auto; padding:5px 8px; font-size:12px; }
+#jobQuickFilters button { background:transparent; border-color:transparent; }
+#jobQuickFilters [aria-pressed=true] { background:var(--accent); color:white; }
+#jobQuickFilters [data-filter=failed][aria-pressed=false] { color:var(--bad); }
+.job-list { background:var(--surface); }
+.task, .queue-columns { display:grid; grid-template-columns:minmax(0,1.2fr) 108px minmax(0,1fr) 266px; align-items:center; gap:8px 14px; padding:9px 12px; border-bottom:1px solid var(--line); }
+.queue-columns { color:var(--muted); font-size:12px; border:0; padding-bottom:0; }
+.queue-columns :first-child { padding-left:26px; }
+.queue-columns :last-child { text-align:right; }
+.task-main { display:flex; align-items:center; gap:8px; }
+.task-info { min-width:0; }
+.task:not(.task-selected):hover { background:#f6faf9; }
 .job-choice { display: grid; place-items: center; flex: none; width: 28px; min-height: 28px; margin: -5px -4px -5px -6px; cursor: pointer; }
 .task-selected { border-color: var(--accent); background: #edf5f4; }
 .task h3 { margin: 0; font-size: 13px; }
 .task .task-meta { margin: 3px 0 0; font-size: 11px; }
-.task-metrics { grid-row: 2; grid-column: 1; min-width: 0; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.task-metrics:empty { display: none; }
-.task-completed { display: block; margin-top: 2px; overflow-wrap: anywhere; line-height: 1.5; }
+.task-metrics { min-width: 0; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.task-completed { display: block; margin-top: 2px; overflow-wrap: anywhere; line-height: 1.5; font-size:11px; }
+.task-size { margin-right:8px; }
+.task-metrics:has(.task-size) { display:flex; flex-wrap:wrap; align-items:baseline; }
+.task-completed { order:2; width:100%; }
 .task-transfer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .task-transfer strong, .task-size { font-size: 12px; font-weight: 600; }
 .task progress { display: block; width: 100%; height: 4px; margin: 6px 0 0; accent-color: var(--accent); }
-.task > .badge { grid-row: 1; grid-column: 2; justify-self: end; }
-.task-actions { grid-row: 2; grid-column: 2; flex-wrap: nowrap; gap: 4px; }
+.task > .badge { justify-self:start; }
+.task-actions { justify-content:flex-end; flex-wrap:wrap; gap:4px; }
 .task-actions button { min-height: 32px; padding: 5px 8px; }
 .task-actions .icon-button { width: 32px; height: 32px; padding: 6px; }
-.task .task-error { grid-row: 3; grid-column: 1 / -1; margin: 0; padding-top: 2px; font-size: 11px; }
+.task-error { width:100%; min-width:0; color:var(--bad); }
+.task-error summary { cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.task-error p { white-space:pre-wrap; max-height:160px; overflow:auto; }
 .inline-field { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .inline-field select { min-width: 125px; }
 
@@ -242,9 +255,17 @@ dialog::backdrop { background: #132a31a8; }
 @media (max-width: 1450px) { .posters { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 @media (max-width: 1200px) {
   .posters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .job-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (min-width: 701px) and (max-width: 900px) { .job-list { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1080px) {
+  .task { grid-template-columns:minmax(0,1fr) auto; }
+  .task > .badge { justify-self:end; }
+  .queue-columns { display:none; }
+  .task-actions { grid-column:1/-1; }
+  .task-metrics { grid-column:1/-1; }
+  .task-metrics:empty { display:none; }
+  .job-filters { flex-wrap:wrap; }
+  .jobs-toolbar { position:static; }
+}
 @media (max-width: 1000px) {
   .workspace { padding: 24px 24px 55px; }
   .source-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -286,7 +307,6 @@ dialog::backdrop { background: #132a31a8; }
   .job-batch-actions { justify-content: flex-start; width: 100%; margin-left: 0; }
   .job-filters input { flex: 1; min-width: 120px; width: 0; }
   .job-filters .inline-field { flex: none; }
-  .job-list { grid-template-columns: minmax(0, 1fr); }
   .task { gap: 6px 12px; padding: 10px; }
   .task-transfer { max-width: 220px; }
   .task progress { max-width: 220px; }

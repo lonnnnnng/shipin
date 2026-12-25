@@ -254,6 +254,11 @@ func (s *Service) Handler() http.Handler {
 		return nil
 	})
 	api("GET /api/state", func(w http.ResponseWriter, r *http.Request) error {
+		if r.URL.Query().Get("view") == "catalog" {
+			sources, active := s.Store.CatalogState()
+			writeJSON(w, 200, map[string]any{"state": map[string]any{"sources": sources}, "activeJobs": active})
+			return nil
+		}
 		st := s.Store.Snapshot()
 		tools := map[string]bool{}
 		for name, bin := range map[string]string{"ffmpeg": st.Settings.FFmpeg, "ffprobe": st.Settings.FFprobe} {

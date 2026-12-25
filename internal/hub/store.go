@@ -146,6 +146,24 @@ func (s *Store) Snapshot() State {
 	return cloneState(s.state)
 }
 
+// CatalogState avoids cloning episode lists and jobs on each catalog poll.
+func (s *Store) CatalogState() ([]Source, int) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sources := make([]Source, len(s.state.Sources))
+	copy(sources, s.state.Sources)
+	for i := range sources {
+		sources[i].Headers = nil
+	}
+	active := 0
+	for _, job := range s.state.Jobs {
+		if job.Status == "queued" || job.Status == "downloading" {
+			active++
+		}
+	}
+	return sources, active
+}
+
 func (s *Store) Update(fn func(*State) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

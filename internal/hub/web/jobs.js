@@ -36,10 +36,28 @@ function openDeleteJobs(jobs,batch) {
  $('confirmDeleteJob').disabled=false;
  deleteDialog.showModal();
 }
-function filteredJobs() {
- const filter=$('jobFilter').value,query=$('jobSearch').value.trim().toLocaleLowerCase();
- return [...snapshot.state.jobs].reverse().filter(job=>(!filter||(filter==='active'?['queued','downloading'].includes(job.status):job.status===filter))&&(!query||(job.title+' '+job.episode.name).toLocaleLowerCase().includes(query)));
+const jobNames = new Intl.Collator('zh-CN', {numeric:true});
+function searchedJobs() {
+ const query=$('jobSearch').value.trim().toLocaleLowerCase();
+ return snapshot.state.jobs.filter(job=>!query||(job.title+' '+job.episode.name).toLocaleLowerCase().includes(query));
 }
+function matchesStatus(job,filter) {
+ return !filter || (filter==='active' ? ['queued','downloading'].includes(job.status) : job.status===filter);
+}
+function filteredJobs(source=searchedJobs()) {
+ const filter=$('jobFilter').value,sort=$('jobSort').value;
+ const jobs=source.filter(job=>matchesStatus(job,filter));
+ if(sort==='new')return jobs.reverse();
+ const direction=sort==='reverse'?-1:1;
+ return jobs.sort((a,b)=>jobNames.compare(a.title,b.title)||direction*(a.season-b.season||
+  a.episode.number-b.episode.number||jobNames.compare(a.episode.name,b.episode.name)));
+}
+const quickFilters=[...$('jobQuickFilters').querySelectorAll('button')];
+for(const control of quickFilters){
+ control.dataset.label=control.textContent;
+ control.onclick=()=>{$('jobFilter').value=control.dataset.filter;changeJobFilter();};
+}
+$('jobSort').onchange=()=>renderJobs();
 function selectedJobs(action) {
  return snapshot?snapshot.state.jobs.filter(job=>selectedJobIDs.has(job.id)&&(!action||(action==='pause'?['queued','downloading']:['paused','failed','canceled']).includes(job.status))):[];
 }
@@ -47,6 +65,7 @@ function updateJobSelection() {
  const jobs=snapshot?filteredJobs():[],selected=selectedJobs(),visibleSelected=jobs.filter(job=>selectedJobIDs.has(job.id)).length;
  const busy=deletionPending||batchPending;
  $('jobSearch').disabled=busy;$('jobFilter').disabled=busy;$('cleanupTemporary').disabled=busy;
+ for(const control of quickFilters)control.disabled=busy;
  const all=$('selectAllJobs');all.checked=jobs.length>0&&visibleSelected===jobs.length;all.indeterminate=visibleSelected>0&&visibleSelected<jobs.length;all.disabled=busy||!jobs.length;
  const hidden=selected.length-visibleSelected;
  $('jobSelectionCount').textContent=busy?'正在处理任务…':'已选 '+selected.length+' 项'+(hidden?'（'+hidden+' 项不在当前筛选）':'');
@@ -86,24 +105,15 @@ function formatBytes(bytes) {
  while(bytes>=1024&&i<units.length-1){bytes/=1024;i++;}
  return bytes.toLocaleString('zh-CN',{maximumFractionDigits:i?1:0})+' '+units[i];
 }
-function renderJobs() {
- if(!snapshot)return;
- const focusedChoice=document.activeElement?.matches('.job-choice input')?document.activeElement.value:undefined;
- const root=$('jobList');root.replaceChildren();
- const all=snapshot.state.jobs;
- const existing=new Set(all.map(job=>job.id));
- // long: 选择按任务 ID 保存，轮询重绘后恢复；已不存在的任务及时移除，新增任务不会自动选中。
- for(const id of selectedJobIDs)if(!existing.has(id))selectedJobIDs.delete(id);
- const jobs=filteredJobs();
- $('jobSummary').textContent=jobs.length+' / '+all.length+' 项';
- if(!jobs.length){empty(root,all.length?'没有符合筛选条件的任务':'还没有任务，搜索剧集后选择分集下载');updateJobSelection();return;}
- for(const job of jobs){
-  const row=el('article',undefined,'task'),main=el('div',undefined,'task-main');
+function createJobRow(job) {
+   const row=el('div',undefined,'task'),main=el('div',undefined,'task-main');
+   row.setAttribute('role','listitem');row.dataset.id=job.id;
   const title=el('h3',job.title);title.title=job.title;
   const choice=el('label',undefined,'job-choice'),checkbox=el('input');checkbox.type='checkbox';checkbox.value=job.id;checkbox.setAttribute('aria-label','选择 '+job.title+' / '+job.episode.name);
   checkbox.onchange=()=>{if(checkbox.checked)selectedJobIDs.add(job.id);else selectedJobIDs.delete(job.id);updateJobSelection();};choice.append(checkbox);
-  const heading=el('div',undefined,'task-heading');heading.append(choice,title);
-  main.append(heading,el('p',job.episode.name+' · 第 '+job.season+' 季'+(job.mediaType==='movie'?' · 电影':'')+(job.attempts>1?' · 尝试 '+job.attempts+' 次':''),'task-meta'));
+   const info=el('div',undefined,'task-info');
+   info.append(title,el('p',job.episode.name+' · '+(job.mediaType==='movie'?'电影':'第 '+job.season+' 季')+(job.attempts>1?' · 尝试 '+job.attempts+' 次':''),'task-meta'));
+   main.append(choice,info);
   const metrics=el('div',undefined,'task-metrics');
   if(job.status==='downloading'){
    const merging=job.progress>=0.95&&!job.speed;
@@ -132,15 +142,52 @@ function renderJobs() {
   if(!['completed','canceled'].includes(job.status))action('取消','cancel');
   const remove=iconButton('trash','删除 '+job.title+' / '+job.episode.name,()=>openDeleteJob(job));remove.classList.add('danger-button');actions.append(remove);
   for(const control of actions.children)control.disabled=deletionPending||batchPending;
-  row.append(main,metrics,el('span',job.status==='queued'&&job.waitingForSpace?'等待磁盘空间':labels[job.status]||job.status,'badge '+(job.status==='completed'?'good':job.status==='failed'?'bad':'')),actions);
-  if(job.error){const error=el('p',job.error,'error-text task-error');row.append(error);}
-  if(job.cleanupError)row.append(el('p','临时清理：'+job.cleanupError,'error-text task-error'));
-  if(snapshot.state.settings.embyEnabled&&job.embyMedia?.error)row.append(el('p',job.embyMedia.error,'error-text task-error'));
-  root.append(row);
+   const errors=[job.error,job.cleanupError&&'临时清理：'+job.cleanupError,snapshot.state.settings.embyEnabled&&job.embyMedia?.error].filter(Boolean);
+   if(errors.length){
+    const details=el('details',undefined,'task-error');
+    details.append(el('summary',errors[0].split('\n')[0]),el('p',errors.join('\n'),'error-text'));
+    metrics.append(details);
+   }
+   row.append(main,el('span',job.status==='queued'&&job.waitingForSpace?'等待磁盘空间':labels[job.status]||job.status,'badge '+(job.status==='completed'?'good':job.status==='failed'?'bad':'')),metrics,actions);
+   return row;
+}
+
+// 保留未变化的行，避免轮询打断键盘操作、错误展开和文本选择。
+const jobRows=new Map();
+function renderJobs() {
+ if(!snapshot)return;
+ const root=$('jobList'),all=snapshot.state.jobs,source=searchedJobs(),jobs=filteredJobs(source);
+ const existing=new Set(all.map(job=>job.id)),visible=new Set(jobs.map(job=>job.id));
+ for(const id of selectedJobIDs)if(!existing.has(id))selectedJobIDs.delete(id);
+ for(const control of quickFilters){
+  const filter=control.dataset.filter;
+  control.textContent=control.dataset.label+' '+source.filter(job=>matchesStatus(job,filter)).length;
+  control.setAttribute('aria-pressed',String(filter===$('jobFilter').value));
+ }
+ $('jobSummary').textContent=jobs.length+' / '+all.length+' 项';
+ for(const [id,{row}] of jobRows)if(!visible.has(id)){row.remove();jobRows.delete(id);}
+ if(!jobs.length){root.replaceChildren();empty(root,all.length?'没有符合筛选条件的任务':'还没有任务，搜索剧集后选择分集下载');updateJobSelection();return;}
+ if(!jobRows.size)root.replaceChildren();
+ let cursor=root.firstElementChild;
+ for(const job of jobs){
+  const previous=jobRows.get(job.id);
+  const key=JSON.stringify([job.updatedAt,job.title,job.episode.name,job.season,job.mediaType,job.status,job.progress,job.speed,job.attempts,job.error,job.cleanupError,job.waitingForSpace,job.sizeBytes,job.completedAt,job.output,job.embyMedia?.state,job.embyMedia?.error,snapshot.state.settings.embyEnabled,job.nextAttempt,new Date(job.nextAttempt)>new Date(),batchPending,deletionPending]);
+  let row=previous?.row;
+  if(previous?.key!==key){
+   row=createJobRow(job);
+   if(previous){
+    const old=previous.row,focused=old.querySelector('input:focus');
+    if(old.querySelector('details[open]')&&row.querySelector('details'))row.querySelector('details').open=true;
+    if(cursor===old)cursor=row;
+    old.replaceWith(row);
+    if(focused)row.querySelector('input').focus({preventScroll:true});
+   }
+   jobRows.set(job.id,{key,row});
+  }
+  if(row!==cursor)root.insertBefore(row,cursor);
+  cursor=row.nextElementSibling;
  }
  updateJobSelection();
- // long: 自动刷新替换任务行后恢复正在使用的复选框焦点，让键盘连续选择不会被轮询打断。
- if(focusedChoice)Array.from(root.querySelectorAll('.job-choice input')).find(input=>input.value===focusedChoice)?.focus({preventScroll:true});
 }
 function changeJobFilter() {
  // long: 手动切换筛选清空选择，避免用户批量删除上一筛选中已隐藏的任务。
