@@ -88,44 +88,65 @@ func (s *Service) alternate(parent context.Context, j Job) (Episode, Source, err
 	for _, id := range j.TriedSources {
 		skip[id] = true
 	}
-	var sources []Source
+	st := s.Store.Snapshot()
 	byID := map[string]Source{}
-	for _, src := range s.Store.Snapshot().Sources {
-		if src.Enabled && !skip[src.ID] {
-			sources = append(sources, src)
-			byID[src.ID] = src
+	for _, src := range st.Sources {
+		byID[src.ID] = src
+	}
+	var sources []Source
+	if st.Settings.FallbackSources != nil {
+		// long: 显式配置时严格按用户给出的优先级，只尝试勾选的站点。
+		for _, id := range st.Settings.FallbackSources {
+			src, ok := byID[id]
+			if ok && src.Enabled && !skip[id] {
+				sources = append(sources, src)
+				skip[id] = true
+			}
+		}
+	} else {
+		// long: 未配置时沿用资源站列表顺序，自动使用全部已启用站点。
+		for _, src := range st.Sources {
+			if src.Enabled && !skip[src.ID] {
+				sources = append(sources, src)
+				skip[src.ID] = true
+			}
 		}
 	}
 	results := s.CMS.Search(ctx, sources, j.Title, 1)
+	bySource := map[string][]Video{}
 	for _, v := range results.Videos {
-		src, ok := byID[v.SourceID]
-		if !ok || v.Title != j.Title || v.ID == "" || v.Year != "" && v.Year != j.Year {
-			continue
-		}
-		if ctx.Err() != nil {
-			break
-		}
-		full, err := s.CMS.Detail(ctx, src, v.ID)
-		if err != nil || full.ID != v.ID {
-			continue
-		}
-		ep, ok := matchTransfer(j, full)
-		if !ok {
-			continue
-		}
-		err = s.Store.Update(func(st *State) error {
-			for i := range st.Jobs {
-				cur := &st.Jobs[i]
-				if cur.ID == j.ID && cur.Status == "downloading" && cur.Attempts == j.Attempts {
-					cur.TriedSources = append(cur.TriedSources, src.ID)
-					cur.TransferSource = src.Name
-					cur.Progress = 0
-					return nil
-				}
+		bySource[v.SourceID] = append(bySource[v.SourceID], v)
+	}
+	for _, src := range sources {
+		for _, v := range bySource[src.ID] {
+			if v.Title != j.Title || v.ID == "" || v.Year != "" && v.Year != j.Year {
+				continue
 			}
-			return errJobChanged
-		})
-		return ep, src, err
+			if ctx.Err() != nil {
+				return Episode{}, Source{}, errNoAlternate
+			}
+			full, err := s.CMS.Detail(ctx, src, v.ID)
+			if err != nil || full.ID != v.ID {
+				continue
+			}
+			ep, ok := matchTransfer(j, full)
+			if !ok {
+				continue
+			}
+			err = s.Store.Update(func(st *State) error {
+				for i := range st.Jobs {
+					cur := &st.Jobs[i]
+					if cur.ID == j.ID && cur.Status == "downloading" && cur.Attempts == j.Attempts {
+						cur.TriedSources = append(cur.TriedSources, src.ID)
+						cur.TransferSource = src.Name
+						cur.Progress = 0
+						return nil
+					}
+				}
+				return errJobChanged
+			})
+			return ep, src, err
+		}
 	}
 	return Episode{}, Source{}, errNoAlternate
 }

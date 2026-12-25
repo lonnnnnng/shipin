@@ -66,8 +66,50 @@ function render() {if (!snapshot) return; if(currentPage === 'jobs') renderJobs(
 function setSettingsEnabled(enabled) {const form=$('settingsForm'); if(form) for(const field of form.elements) field.disabled=!enabled;}
 // long: 首次读取服务状态前禁用设置表单，避免加载完成后覆盖用户尚未保存的输入。
 if ($('settingsForm')) setSettingsEnabled(false);
-function loadSettings() {const form = $('settingsForm'), cfg = snapshot.state.settings; for (const [key,value] of Object.entries(cfg)) {const field = form.elements.namedItem(key); if (!field) continue; if(field.type === 'checkbox') field.checked = value; else field.value = value;} form.elements.embyKey.value = ''; settingsLoaded = true; setSettingsEnabled(true);}
-if ($('settingsForm')) $('settingsForm').onsubmit = e => {e.preventDefault(); const form=e.target; act(form.querySelector('button.primary'),async() => {const cfg={...snapshot.state.settings}; for(const key of Object.keys(cfg)){const n=form.elements.namedItem(key); if(n) cfg[key]=n.type==='checkbox'?n.checked:n.type==='number'?Number(n.value):n.value;} cfg.embyKey=form.elements.embyKey.value; await api('settings',{settings:cfg,clearEmbyKey:form.elements.clearEmbyKey.checked}); form.elements.embyKey.value=''; form.elements.clearEmbyKey.checked=false; settingsLoaded=false; await refresh(); notice('设置已保存');});};
+let fallbackSelection = [];
+function fallbackDisplaySelection() {
+ const sources = snapshot?.state?.sources || [];
+ return $('fallbackAuto')?.checked ? sources.filter(s => s.enabled).map(s => s.id) : fallbackSelection;
+}
+function renderFallbackSources() {
+ const root = $('fallbackSourceList'); if (!root) return;
+ const sources = snapshot?.state?.sources || [], auto = $('fallbackAuto').checked;
+ const selected = fallbackDisplaySelection();
+ const ordered = [...selected.map(id => sources.find(s => s.id === id)).filter(Boolean), ...sources.filter(s => !selected.includes(s.id))];
+ root.replaceChildren();
+ if (!ordered.length) { root.append(el('p','暂无资源站，请先到“资源站”刷新清单。','field-hint')); return; }
+ ordered.forEach(src => {
+  const row = el('div',undefined,'fallback-source-row');
+  const label = el('label',undefined,'check');
+  const box = el('input'); box.type = 'checkbox'; box.value = src.id; box.checked = selected.includes(src.id); box.disabled = auto || !src.enabled;
+  box.onchange = () => { if (box.checked) { if (!fallbackSelection.includes(src.id)) fallbackSelection.push(src.id); } else fallbackSelection = fallbackSelection.filter(id => id !== src.id); renderFallbackSources(); };
+  label.append(box, el('span',src.name));
+  const meta = el('span',src.enabled ? '' : '已停用','fallback-source-meta');
+  const index = selected.indexOf(src.id);
+  const order = el('span',index >= 0 ? '#' + (index + 1) : '—','fallback-order');
+  const up = el('button','↑'); up.type = 'button'; up.disabled = auto || index <= 0; up.setAttribute('aria-label','上移 '+src.name);
+  up.onclick = () => moveFallback(src.id,-1);
+  const down = el('button','↓'); down.type = 'button'; down.disabled = auto || index < 0 || index >= selected.length - 1; down.setAttribute('aria-label','下移 '+src.name);
+  down.onclick = () => moveFallback(src.id,1);
+  row.append(label,meta,order,up,down); root.append(row);
+ });
+}
+function moveFallback(id,delta) {
+ const i = fallbackSelection.indexOf(id), j = i + delta;
+ if (i < 0 || j < 0 || j >= fallbackSelection.length) return;
+ [fallbackSelection[i],fallbackSelection[j]] = [fallbackSelection[j],fallbackSelection[i]];
+ renderFallbackSources();
+}
+function initFallbackSettings() {
+ const cfg = snapshot.state.settings, sources = snapshot.state.sources || [];
+ const configured = Array.isArray(cfg.fallbackSources) ? cfg.fallbackSources : null;
+ $('fallbackAuto').checked = configured === null;
+ fallbackSelection = configured === null ? sources.filter(s => s.enabled).map(s => s.id) : [...configured];
+ renderFallbackSources();
+}
+function loadSettings() {const form = $('settingsForm'), cfg = snapshot.state.settings; for (const [key,value] of Object.entries(cfg)) {const field = form.elements.namedItem(key); if (!field) continue; if(field.type === 'checkbox') field.checked = value; else field.value = value;} form.elements.embyKey.value = ''; settingsLoaded = true; setSettingsEnabled(true); initFallbackSettings();}
+if ($('fallbackAuto')) $('fallbackAuto').onchange = () => { if (!$('fallbackAuto').checked && !fallbackSelection.length) fallbackSelection = snapshot.state.sources.filter(s => s.enabled).map(s => s.id); renderFallbackSources(); };
+if ($('settingsForm')) $('settingsForm').onsubmit = e => {e.preventDefault(); const form=e.target; act(form.querySelector('button.primary'),async() => {const cfg={...snapshot.state.settings}; for(const key of Object.keys(cfg)){const n=form.elements.namedItem(key); if(n) cfg[key]=n.type==='checkbox'?n.checked:n.type==='number'?Number(n.value):n.value;} cfg.embyKey=form.elements.embyKey.value; cfg.fallbackSources=$('fallbackAuto').checked?null:fallbackSelection.filter(id=>snapshot.state.sources.some(s=>s.id===id)); await api('settings',{settings:cfg,clearEmbyKey:form.elements.clearEmbyKey.checked}); form.elements.embyKey.value=''; form.elements.clearEmbyKey.checked=false; settingsLoaded=false; await refresh(); notice('设置已保存');});};
 if ($('searchForm')) $('searchForm').onsubmit = e => {e.preventDefault(); collectionMode = 'search'; page = 1; lastSearch={q:$('keyword').value.trim(),sourceId:$('searchSource').value}; searchCache = null; search();};
 function renderPoster(v) {
  if(v.variants?.length>1){
@@ -129,7 +171,7 @@ function saveCatalog(){
   let host='';try{host=new URL(api).origin;}catch{}
   return {id,name,api:host,enabled,default:chosen,checkStatus,latencyMs};
  });
- const data={state:{sources},activeJobs:Number($('queueCount').textContent)||0};
+ const data={state:{sources},activeJobs:Number($('queueCount').textContent)||0,fallbackSources:snapshot.fallbackSources??null};
  const old=readCache(CATALOG_KEY,null);
  if(!old||Date.now()-old.time>freshFor||JSON.stringify(data)!==JSON.stringify(old.data))writeCache(CATALOG_KEY,{time:Date.now(),data});
 }
@@ -353,22 +395,30 @@ function restoreSearchView() {
  updateCollectionPagination(searchCache, page, visible.length);
 }
 let sourceSignature;
+function fallbackOrderFor(sources, configured) {
+ const enabled = sources.filter(s => s.enabled);
+ if (configured == null) return enabled.map(s => s.id);
+ return configured.filter(id => enabled.some(s => s.id === id));
+}
 function renderSources(){
  const root=$('sourceList'), sources=snapshot.state.sources;
- const signature=JSON.stringify([checkingSources,sources]);
+ const signature=JSON.stringify([checkingSources,sources,snapshot.fallbackSources]);
  if(sourceSignature===signature)return;
- sourceSignature=signature;root.replaceChildren();
+  sourceSignature=signature;root.replaceChildren();
  if(!checkingSources){const available=sources.filter(s=>s.enabled).length, passed=sources.filter(s=>s.checkStatus==='ok').length, chosen=sources.find(s=>s.default);$('sourceSummary').textContent=sources.length?`${sources.length} 个站源 · ${passed} 个通过检测 · ${available} 个启用${chosen?' · 默认：'+chosen.name:''}`:'清单尚未导入';}
  else $('sourceSummary').textContent='正在检测…';
  if(!sources.length){empty(root,'站源清单尚未导入，点击“刷新清单”重试');return;}
- sources.forEach(src=>{
+  const fallbackOrder=fallbackOrderFor(sources,snapshot.fallbackSources);
+  sources.forEach(src=>{
   const row=el('article',undefined,'source-row'+(src.enabled?'':' source-disabled'));row.dataset.sourceId=src.id;
   const main=el('div',undefined,'source-main'),title=el('div',undefined,'source-title');title.append(el('h3',src.name));
   main.append(title);let host=src.api;try{host=new URL(src.api).host;}catch{}
   const address=el('p',host,'source-address');address.title=src.api;main.append(address);
   const status=src.checkStatus==='ok'?'可搜索':src.checkStatus==='unreachable'?'连接失败':src.checkStatus==='unsearchable'?'不可搜索':'未检测';
   const state=el('span',undefined,'source-state '+(src.checkStatus==='ok'?'good':src.checkStatus?'bad':''));state.append(icon(src.checkStatus==='ok'?'check':src.checkStatus?'cross':'help'));state.title=[status,src.checkError].filter(Boolean).join('：');state.setAttribute('role','img');state.setAttribute('aria-label',state.title);
-  const metrics=el('div',undefined,'source-metrics'),latency=el('span',src.latencyMs?src.latencyMs+' ms':'—','source-latency');latency.title='搜索延迟';metrics.append(state,latency);
+   const metrics=el('div',undefined,'source-metrics'),latency=el('span',src.latencyMs?src.latencyMs+' ms':'—','source-latency');latency.title='搜索延迟';
+   const fallbackIndex=fallbackOrder.indexOf(src.id),fallback=el('span',fallbackIndex>=0?'补集 #'+(fallbackIndex+1):'不参与补集','source-fallback');fallback.title=fallbackIndex>=0?'跨站补集优先级：第 '+(fallbackIndex+1)+' 位':'当前不参与跨站补集';
+   metrics.append(state,latency,fallback);
   const toggle=iconButton('power',(src.enabled?'停用 ':'启用 ')+src.name,async()=>{try{await api('sources/'+encodeURIComponent(src.id),{enabled:!src.enabled});}finally{await refresh();}});toggle.classList.toggle('is-on',src.enabled);toggle.setAttribute('aria-pressed',String(src.enabled));
   const choose=iconButton('star',src.default?'当前默认站源':src.enabled?'设为默认站源：'+src.name:'请先启用 '+src.name,async()=>{await api('sources/'+encodeURIComponent(src.id)+'/default',{});await refresh();notice('默认站源已切换为 '+src.name);});
   choose.classList.toggle('is-default',src.default);choose.setAttribute('aria-pressed',String(src.default));choose.disabled=!src.enabled||src.default;

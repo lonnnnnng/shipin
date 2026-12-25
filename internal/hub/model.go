@@ -14,18 +14,20 @@ const (
 )
 
 type Settings struct {
-	SourceURL    string `json:"sourceUrl"`
-	MediaDir     string `json:"mediaDir"`
-	MovieDir     string `json:"movieDir"`
-	FFmpeg       string `json:"ffmpeg"`
-	FFprobe      string `json:"ffprobe"`
-	Workers      int    `json:"workers"`
-	Threads      int    `json:"threads"`
-	MaxAttempts  int    `json:"maxAttempts"`
-	CheckMinutes int    `json:"checkMinutes"`
-	EmbyURL      string `json:"embyUrl"`
-	EmbyKey      string `json:"embyKey,omitempty"`
-	EmbyEnabled  bool   `json:"embyEnabled"`
+	SourceURL string `json:"sourceUrl"`
+	// nil 表示自动使用全部已启用站源；空数组表示明确不跨站补集。
+	FallbackSources []string `json:"fallbackSources"`
+	MediaDir        string   `json:"mediaDir"`
+	MovieDir        string   `json:"movieDir"`
+	FFmpeg          string   `json:"ffmpeg"`
+	FFprobe         string   `json:"ffprobe"`
+	Workers         int      `json:"workers"`
+	Threads         int      `json:"threads"`
+	MaxAttempts     int      `json:"maxAttempts"`
+	CheckMinutes    int      `json:"checkMinutes"`
+	EmbyURL         string   `json:"embyUrl"`
+	EmbyKey         string   `json:"embyKey,omitempty"`
+	EmbyEnabled     bool     `json:"embyEnabled"`
 }
 
 type Source struct {

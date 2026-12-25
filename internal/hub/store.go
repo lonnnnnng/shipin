@@ -164,6 +164,18 @@ func (s *Store) CatalogState() ([]Source, int) {
 	return sources, active
 }
 
+// FallbackSources returns nil for automatic ordering and a non-nil slice for an explicit list.
+func (s *Store) FallbackSources() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.state.Settings.FallbackSources == nil {
+		return nil
+	}
+	out := make([]string, len(s.state.Settings.FallbackSources))
+	copy(out, s.state.Settings.FallbackSources)
+	return out
+}
+
 func (s *Store) Update(fn func(*State) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

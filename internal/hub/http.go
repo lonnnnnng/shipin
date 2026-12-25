@@ -170,7 +170,29 @@ func validSettings(c *Settings) error {
 	if c.MovieDir == c.MediaDir || strings.HasPrefix(c.MovieDir, c.MediaDir+string(filepath.Separator)) {
 		return errors.New("电影目录不能位于媒体目录内，请为电影单独指向 Emby 的电影库目录")
 	}
-	c.SourceURL = SourceListURL
+	c.SourceURL = strings.TrimSpace(c.SourceURL)
+	if c.SourceURL == "" {
+		c.SourceURL = SourceListURL
+	}
+	if len(c.SourceURL) > 2048 {
+		return errors.New("资源站上游地址过长")
+	}
+	if _, e := webURL(c.SourceURL); e != nil {
+		return errors.New("资源站上游地址必须是有效的 HTTP/HTTPS 地址，且不能包含账号")
+	}
+	if c.FallbackSources != nil {
+		seen := map[string]bool{}
+		ordered := make([]string, 0, len(c.FallbackSources))
+		for _, id := range c.FallbackSources {
+			id = strings.TrimSpace(id)
+			if id == "" || len(id) > 200 || seen[id] {
+				continue
+			}
+			seen[id] = true
+			ordered = append(ordered, id)
+		}
+		c.FallbackSources = ordered
+	}
 	if c.EmbyURL != "" {
 		c.EmbyURL, e = embyServerURL(c.EmbyURL)
 		if e != nil {
@@ -260,7 +282,7 @@ func (s *Service) Handler() http.Handler {
 	api("GET /api/state", func(w http.ResponseWriter, r *http.Request) error {
 		if r.URL.Query().Get("view") == "catalog" {
 			sources, active := s.Store.CatalogState()
-			writeJSON(w, 200, map[string]any{"state": map[string]any{"sources": sources}, "activeJobs": active})
+			writeJSON(w, 200, map[string]any{"state": map[string]any{"sources": sources}, "activeJobs": active, "fallbackSources": s.Store.FallbackSources()})
 			return nil
 		}
 		st := s.Store.Snapshot()

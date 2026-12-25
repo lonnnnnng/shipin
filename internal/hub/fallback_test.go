@@ -91,3 +91,62 @@ func TestArchiveAndTransferGuards(t *testing.T) {
 		t.Fatal("wrong year")
 	}
 }
+
+func TestAlternateUsesConfiguredFallbackOrder(t *testing.T) {
+	store, err := OpenStore(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(store)
+	defer s.cancel()
+	s.CMS.Client.Transport = hlsTransport(func(req *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(rec, `{"code":1,"list":[{"vod_id":"v","vod_name":"仙逆","vod_year":"2023","type_name":"动漫","vod_play_from":"m3u8","vod_play_url":"第142集$https://cdn.example/142.m3u8"}]}`)
+		return rec.Result(), nil
+	})
+	j := sampleTransfer()
+	j.Status = "downloading"
+	j.Attempts = 1
+	if err = store.Update(func(st *State) error {
+		st.Sources = []Source{
+			{ID: "a", Name: "原站", Enabled: true, API: "https://a.example/api"},
+			{ID: "b", Name: "备用 B", Enabled: true, API: "https://b.example/api"},
+			{ID: "c", Name: "备用 C", Enabled: true, API: "https://c.example/api"},
+		}
+		st.Settings.FallbackSources = []string{"c", "b"}
+		st.Jobs = []Job{j}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, src, err := s.alternate(context.Background(), j)
+	if err != nil || src.ID != "c" {
+		t.Fatalf("first fallback should follow configured order: %v %v", err, src)
+	}
+	j.TriedSources = []string{"c"}
+	_, src, err = s.alternate(context.Background(), j)
+	if err != nil || src.ID != "b" {
+		t.Fatalf("second fallback should use next configured source: %v %v", err, src)
+	}
+	if err = store.Update(func(st *State) error {
+		st.Settings.FallbackSources = []string{"c"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.alternate(context.Background(), j); !errors.Is(err, errNoAlternate) {
+		t.Fatalf("unselected source must not be used: %v", err)
+	}
+	if err = store.Update(func(st *State) error {
+		st.Settings.FallbackSources = nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	j.TriedSources = nil
+	_, src, err = s.alternate(context.Background(), j)
+	if err != nil || src.ID != "b" {
+		t.Fatalf("automatic fallback should use source list order: %v %v", err, src)
+	}
+}

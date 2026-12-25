@@ -59,6 +59,7 @@
 | **自动追更** | 保存追更快照，按 `checkMinutes` 检查新集 | 可只记录更新，也可自动加入下载队列 |
 | **HLS 下载** | 解析 VOD 播放列表，多线程拉取分片后封装 | AES-128、BYTERANGE、fMP4 初始化分片；不做转码 |
 | **下载队列** | 并发下载、进度/速度、暂停、继续、取消、重试、换线路、改季号 | 按任务批量暂停/继续/删除；支持等待磁盘空间 |
+| **跨站补集** | 主站失败后按配置顺序尝试其他启用站源 | 默认自动按资源站列表顺序；可在设置中手动勾选并调整优先级，资源站页显示补集序号，任务显示已尝试站源 |
 | **媒体整理** | FFprobe 校验 MP4，按媒体类型归档，生成 NFO | 稳定目录名与文件名校验；不覆盖无凭据的已有文件 |
 | **Emby 入库** | 请求 Emby 扫描，回查 Emby 是否识别为本地 MP4 | `waiting` / `confirmed` / `error` 三种入库状态 |
 | **运行保障** | 单实例锁、事务写入与备份、临时文件清理、在线更新 | SHA-256 校验、健康检查、失败回滚 |
@@ -113,7 +114,7 @@ mkdir shipin-quickstart
 cd shipin-quickstart
 set -euo pipefail
 
-version=v0.6.4
+version=v0.7.1
 case "$(uname -m)" in
   x86_64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
@@ -199,9 +200,10 @@ macOS 上用 `./scripts/build.sh` 构建到 `./bin/shipin`，用 `./scripts/run.
 | `embyUrl` | 空 | Emby 服务地址，只接受 `http`/`https` 的裸地址，不能带账号、查询串或片段 |
 | `embyKey` | 空 | Emby API Key；保存后 `/api/state` 只返回“是否已设置”，不回显 |
 | `embyEnabled` | `false` | 启用 Emby 扫描和入库确认（须同时配置 URL 和 Key） |
-| `sourceUrl` | 常量 | 站源清单地址，只读；当前是内置的 GitHub raw 经加速地址 |
+| `sourceUrl` | 内置常量 | 站源清单 JSON 地址，可改为其他 HTTP/HTTPS 地址（不能带账号）；留空保存恢复默认 GitHub raw 经加速地址 |
+| `fallbackSources` | `null` | 跨站补集站点 ID 的有序列表。`null` 自动使用全部已启用站源（按资源站列表顺序）；`[]` 明确不跨站；在“设置 → 跨站补集”可勾选站点并用上移/下移调整优先级 |
 
-下载并发、分片线程、重试次数、追更间隔、FFmpeg/FFprobe 路径及 Emby 连接参数都在管理台“设置”中修改。
+下载并发、分片线程、重试次数、追更间隔、FFmpeg/FFprobe 路径、资源站上游地址、跨站补集顺序及 Emby 连接参数都在管理台“设置”中修改。
 
 常用 `settings.json` 字段示例（实际写入由管理台完成）：
 
@@ -213,6 +215,8 @@ macOS 上用 `./scripts/build.sh` 构建到 `./bin/shipin`，用 `./scripts/run.
   "threads": 8,
   "maxAttempts": 3,
   "checkMinutes": 30,
+  "sourceUrl": "https://gh-proxy.com/https://raw.githubusercontent.com/lonnnnnng/resources/main/dist/video/lite.json",
+  "fallbackSources": null,
   "embyUrl": "http://192.168.1.2:8096",
   "embyEnabled": true
 }
@@ -384,7 +388,7 @@ systemd 用户服务的 `ExecStart` 在 `~/.config/systemd/user/shipin.service`�
 go test ./...
 go test -race ./...
 go vet ./...
-SHIPIN_VERSION=v0.6.4 ./scripts/build-linux.sh
+SHIPIN_VERSION=v0.7.1 ./scripts/build-linux.sh
 ```
 
 `SHIPIN_VERSION` 通过 `-ldflags` 注入 `shipin/internal/hub.Version`（默认 `dev`），健康检查会据此确认升级后运行的是新进程；`SHIPIN_RELEASE_TIME` 可注入发行时间。

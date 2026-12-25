@@ -114,7 +114,8 @@ function createJobRow(job) {
   checkbox.onchange=()=>{if(checkbox.checked)selectedJobIDs.add(job.id);else selectedJobIDs.delete(job.id);updateJobSelection();};choice.append(checkbox);
    const info=el('div',undefined,'task-info');
    info.append(title,el('p',job.episode.name+' · '+(job.mediaType==='movie'?'电影':'第 '+job.season+' 季')+(job.attempts>1?' · 尝试 '+job.attempts+' 次':''),'task-meta'));
-   if(job.transferSource)info.append(el('small','补集源：'+job.transferSource));
+   if(job.transferSource)info.append(el('small','补集源：'+job.transferSource,'task-fallback'));
+   if(job.triedSources?.length){const names=job.triedSources.map(id=>snapshot.state.sources.find(s=>s.id===id)?.name||id);const line=el('small','已尝试：'+names.join(' → '),'task-fallback');line.title=names.join(' → ');info.append(line);}
    main.append(choice,info);
   const metrics=el('div',undefined,'task-metrics');
   if(job.status==='downloading'){
