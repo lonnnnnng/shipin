@@ -1,0 +1,7 @@
+.search-group { display:flex; min-width:0; flex-direction:column; gap:4px; }
+.search-group small { color:var(--muted); font-size:11px; }
+.search-group select { min-width:0; width:100%; padding:5px; font-size:12px; }
+.episode-state { align-self:center; margin-right:6px; color:var(--accent-dark); font-size:11px; }
+.episode-state:empty { display:none; }
+.episode-state[data-status="completed"] { color:#20734b; }
+.episode-state[data-status="failed"] { color:#ab3829; }

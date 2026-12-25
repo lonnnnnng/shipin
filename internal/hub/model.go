@@ -44,10 +44,11 @@ type Source struct {
 }
 
 type Episode struct {
-	Key    string `json:"key"`
-	Name   string `json:"name"`
-	Number int    `json:"number"`
-	URL    string `json:"url"`
+	Inferred bool   `json:"inferred,omitempty"`
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+	Number   int    `json:"number"`
+	URL      string `json:"url"`
 }
 
 type Line struct {
@@ -78,20 +79,22 @@ type Follow struct {
 	AutoDownload bool   `json:"autoDownload"`
 	Enabled      bool   `json:"enabled"`
 	// long: 用集名身份保存完整快照，资源站补录中间集或更新签名 URL 时都不会遗漏或重复入队。
-	Known     []string  `json:"known"`
-	LastCheck time.Time `json:"lastCheck"`
-	LastError string    `json:"lastError,omitempty"`
-	NewCount  int       `json:"newCount"`
-	CreatedAt time.Time `json:"createdAt"`
+	Known      []string  `json:"known"`
+	LastCheck  time.Time `json:"lastCheck"`
+	LastUpdate time.Time `json:"lastUpdate,omitzero"`
+	LastError  string    `json:"lastError,omitempty"`
+	NewCount   int       `json:"newCount"`
+	CreatedAt  time.Time `json:"createdAt"`
 }
 
 type Job struct {
-	ID       string `json:"id"`
-	SourceID string `json:"sourceId"`
-	VideoID  string `json:"videoId"`
-	Title    string `json:"title"`
-	Year     string `json:"year"`
-	Plot     string `json:"plot"`
+	ArchiveIdentity string `json:"archiveIdentity,omitempty"`
+	ID              string `json:"id"`
+	SourceID        string `json:"sourceId"`
+	VideoID         string `json:"videoId"`
+	Title           string `json:"title"`
+	Year            string `json:"year"`
+	Plot            string `json:"plot"`
 	// long: 海报随任务保存，下载完成后不必为每一集重新请求资源站详情。
 	Poster          string           `json:"poster,omitempty"`
 	LineID          string           `json:"lineId"`
@@ -102,6 +105,9 @@ type Job struct {
 	Progress        float64          `json:"progress"`
 	Speed           string           `json:"speed,omitempty"`
 	Attempts        int              `json:"attempts"`
+	TriedSources    []string         `json:"triedSources,omitempty"`
+	FallbackOnly    bool             `json:"fallbackOnly,omitempty"`
+	TransferSource  string           `json:"transferSource,omitempty"`
 	NextAttempt     time.Time        `json:"nextAttempt"`
 	Error           string           `json:"error,omitempty"`
 	Output          string           `json:"output,omitempty"`

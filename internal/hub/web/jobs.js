@@ -58,6 +58,7 @@ for(const control of quickFilters){
  control.onclick=()=>{$('jobFilter').value=control.dataset.filter;changeJobFilter();};
 }
 $('jobSort').onchange=()=>renderJobs();
+$('jobView').onchange=()=>renderJobs();
 function selectedJobs(action) {
  return snapshot?snapshot.state.jobs.filter(job=>selectedJobIDs.has(job.id)&&(!action||(action==='pause'?['queued','downloading']:['paused','failed','canceled']).includes(job.status))):[];
 }
@@ -113,6 +114,7 @@ function createJobRow(job) {
   checkbox.onchange=()=>{if(checkbox.checked)selectedJobIDs.add(job.id);else selectedJobIDs.delete(job.id);updateJobSelection();};choice.append(checkbox);
    const info=el('div',undefined,'task-info');
    info.append(title,el('p',job.episode.name+' · '+(job.mediaType==='movie'?'电影':'第 '+job.season+' 季')+(job.attempts>1?' · 尝试 '+job.attempts+' 次':''),'task-meta'));
+   if(job.transferSource)info.append(el('small','补集源：'+job.transferSource));
    main.append(choice,info);
   const metrics=el('div',undefined,'task-metrics');
   if(job.status==='downloading'){
@@ -138,6 +140,7 @@ function createJobRow(job) {
   if(job.status==='completed')actions.append(button('播放',()=>playDownloaded(job)));
   if(['queued','downloading'].includes(job.status))action('暂停','pause');
   if(['paused','failed','canceled'].includes(job.status))action(job.status==='paused'?'继续':'重试','resume');
+  if(job.status==='failed'&&job.mediaType!=='movie')action('跨站重试','fallback');
   if(['queued','paused','failed','canceled'].includes(job.status))actions.append(button(job.status==='queued'?'调整线路/季号':'换线路重试',()=>openConfigureJob(job)));
   if(!['completed','canceled'].includes(job.status))action('取消','cancel');
   const remove=iconButton('trash','删除 '+job.title+' / '+job.episode.name,()=>openDeleteJob(job));remove.classList.add('danger-button');actions.append(remove);
@@ -152,8 +155,89 @@ function createJobRow(job) {
    return row;
 }
 
+function seasonKey(job) {
+ return JSON.stringify([job.title,job.year||'',job.season]);
+}
+function seasonStats(jobs) {
+ // 资源站对花絮等也会填入顺序号，不可直接拿 episode.number 推断缺集。
+ const numbered=new Map();
+ let extras=0,extrasDone=0,failed=0;
+ for(const job of jobs){
+  const done=job.status==='completed';
+  if(job.status==='failed')failed++;
+  const name=job.episode.name.trim();
+  const match=name.match(/^(?:第\s*)?(\d+)\s*[集话期]?$/)||name.match(/^(?:S\d+E|EP?)(\d+)$/i);
+  const n=match?Number(match[1]):0;
+  if(n>0&&n<=100000)numbered.set(n,done||numbered.get(n)||false);
+  else {extras++;if(done)extrasDone++;}
+ }
+ const numbers=[...numbered.keys()].sort((a,b)=>a-b);
+ const last=numbers[numbers.length-1]||0;
+ let start=numbers[0]||1,done=extrasDone;
+ const total=last-start+1+extras,ranges=[];
+ // 只遍历已知集号，即使区间很大也无需逐集枚举。
+ function gap(end){if(end>=start)ranges.push(start===end?String(start):start+'–'+end);}
+ for(const n of numbers){
+  if(!numbered.get(n))continue;
+  gap(n-1);start=n+1;done++;
+ }
+ gap(last);
+ if(extras>extrasDone)ranges.push('非标准 '+(extras-extrasDone)+' 项');
+ return {done,total,missing:total-done,ranges,failed};
+}
+
 // 保留未变化的行，避免轮询打断键盘操作、错误展开和文本选择。
 const jobRows=new Map();
+const seasonViews=new Map();
+function syncQueueChildren(parent,children) {
+ let cursor=parent.firstElementChild;
+ for(const child of children){
+  if(cursor!==child)parent.insertBefore(child,cursor);
+  cursor=child.nextElementSibling;
+ }
+ while(cursor){const next=cursor.nextElementSibling;cursor.remove();cursor=next;}
+}
+function seasonView(job) {
+ const item=el('div'),details=el('details',undefined,'queue-season'),summary=el('summary');
+ const title=job.title+(job.year?' ('+job.year+')':'')+' · 第 '+job.season+' 季';
+ const count=el('span','','queue-count'),missing=el('span','','queue-missing'),scope=el('span','','queue-scope');
+ const list=el('div');list.setAttribute('role','list');list.setAttribute('aria-label',title);
+ item.setAttribute('role','listitem');details.open=true;
+ summary.append(el('strong',title),count,missing,scope);details.append(summary,list);item.append(details);
+ return {item,count,missing,scope,list};
+}
+function renderQueue(root,all,jobs) {
+ const grouped=$('jobView').value==='group';
+ const seasons=new Map(),visible=new Map(),items=[];
+ for(const job of all){
+  if(job.mediaType==='movie')continue;
+  const key=seasonKey(job);
+  if(!seasons.has(key))seasons.set(key,[]);
+  seasons.get(key).push(job);
+ }
+ for(const key of seasonViews.keys())if(!seasons.has(key))seasonViews.delete(key);
+ for(const job of jobs){
+  const row=jobRows.get(job.id).row;
+  if(!grouped||job.mediaType==='movie'){items.push(row);continue;}
+  const key=seasonKey(job);
+  if(!visible.has(key)){
+   if(!seasonViews.has(key))seasonViews.set(key,seasonView(job));
+   visible.set(key,[]);items.push(seasonViews.get(key).item);
+  }
+  visible.get(key).push(row);
+ }
+ for(const [key,rows] of visible){
+  const group=seasons.get(key),view=seasonViews.get(key);
+  const {done,total,missing,ranges,failed}=seasonStats(group);
+  view.count.textContent='已完成 '+done+'/'+total;
+  view.missing.textContent=missing?'缺 '+missing+' 集（'+ranges.slice(0,6).join('、')+(ranges.length>6?'…':'')+'）':'';
+  view.missing.title=ranges.join('、');
+  view.scope.textContent=[failed?'失败 '+failed+' 项':'',rows.length!==group.length?'筛选命中 '+rows.length+' 项':''].filter(Boolean).join(' · ');
+  syncQueueChildren(view.list,rows);
+ }
+ $('queueHint').hidden=!visible.size;
+ syncQueueChildren(root,items);
+}
 function renderJobs() {
  if(!snapshot)return;
  const root=$('jobList'),all=snapshot.state.jobs,source=searchedJobs(),jobs=filteredJobs(source);
@@ -166,9 +250,6 @@ function renderJobs() {
  }
  $('jobSummary').textContent=jobs.length+' / '+all.length+' 项';
  for(const [id,{row}] of jobRows)if(!visible.has(id)){row.remove();jobRows.delete(id);}
- if(!jobs.length){root.replaceChildren();empty(root,all.length?'没有符合筛选条件的任务':'还没有任务，搜索剧集后选择分集下载');updateJobSelection();return;}
- if(!jobRows.size)root.replaceChildren();
- let cursor=root.firstElementChild;
  for(const job of jobs){
   const previous=jobRows.get(job.id);
   const key=JSON.stringify([job.updatedAt,job.title,job.episode.name,job.season,job.mediaType,job.status,job.progress,job.speed,job.attempts,job.error,job.cleanupError,job.waitingForSpace,job.sizeBytes,job.completedAt,job.output,job.embyMedia?.state,job.embyMedia?.error,snapshot.state.settings.embyEnabled,job.nextAttempt,new Date(job.nextAttempt)>new Date(),batchPending,deletionPending]);
@@ -178,15 +259,14 @@ function renderJobs() {
    if(previous){
     const old=previous.row,focused=old.querySelector('input:focus');
     if(old.querySelector('details[open]')&&row.querySelector('details'))row.querySelector('details').open=true;
-    if(cursor===old)cursor=row;
     old.replaceWith(row);
     if(focused)row.querySelector('input').focus({preventScroll:true});
    }
    jobRows.set(job.id,{key,row});
   }
-  if(row!==cursor)root.insertBefore(row,cursor);
-  cursor=row.nextElementSibling;
  }
+ renderQueue(root,all,jobs);
+ if(!jobs.length)empty(root,all.length?'没有符合筛选条件的任务':'还没有任务，搜索剧集后选择分集下载');
  updateJobSelection();
 }
 function changeJobFilter() {

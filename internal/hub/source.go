@@ -398,7 +398,8 @@ func parseVideo(s Source, r vodRecord) Video {
 			if e != nil || !strings.Contains(strings.ToLower(u.Path), ".m3u8") {
 				continue
 			}
-			if label == "" {
+			inferred := label == ""
+			if inferred {
 				label = fmt.Sprintf("第%d集", j+1)
 			}
 			stable := strings.ToLower(strings.Join(strings.Fields(label), ""))
@@ -408,7 +409,7 @@ func parseVideo(s Source, r vodRecord) Video {
 				// long: 重名集按出现顺序区分，签名 URL 更新时追更仍能识别同一集。
 				key = identity(stable + "\x00" + strconv.Itoa(seen[stable]))
 			}
-			line.Episodes = append(line.Episodes, Episode{Key: key, Name: label, Number: episodeNumber(label, j), URL: raw})
+			line.Episodes = append(line.Episodes, Episode{Inferred: inferred, Key: key, Name: label, Number: episodeNumber(label, j), URL: raw})
 		}
 		if len(line.Episodes) > 0 {
 			v.Lines = append(v.Lines, line)

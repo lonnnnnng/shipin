@@ -1,0 +1,11 @@
+.queue-display { display:flex; gap:6px; flex-wrap:wrap; }
+.queue-season > summary {
+  cursor:pointer; padding:12px; background:#edf4f3; color:var(--ink);
+  border-bottom:1px solid var(--line); overflow-wrap:anywhere;
+}
+.queue-season > summary:hover { background:#e4efed; }
+.queue-season > summary::marker { color:var(--accent); }
+.queue-season strong, .queue-season span.queue-count { margin-right:12px; }
+.queue-count { color:var(--accent-dark); font-variant-numeric:tabular-nums; }
+.queue-missing { color:#9c432c; }
+.queue-scope { color:var(--muted); margin-left:12px; font-size:12px; }

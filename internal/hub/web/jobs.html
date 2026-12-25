@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#20343b"><title>下载队列 · 片库</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script><script src="/update.js" defer></script><script src="/jobs.js" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#20343b"><title>下载队列 · 片库</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/queue.css"><script src="/app.js" defer></script><script src="/update.js" defer></script><script src="/jobs.js" defer></script></head>
 <body data-page="jobs">
   <aside class="sidebar"><a class="brand" href="/" aria-label="片库首页"><span class="brand-mark" aria-hidden="true">▣</span><span>片库<small>shipin</small></span></a><nav aria-label="主导航"><a href="/"><span aria-hidden="true">⌂</span>首页</a><a href="/follows.html"><span aria-hidden="true">◷</span>我的追更</a><a href="/jobs.html" class="selected" aria-current="page"><span aria-hidden="true">↓</span>下载队列 <span id="queueCount" class="nav-count"></span></a><a href="/sources.html"><span aria-hidden="true">◈</span>资源站</a><a href="/settings.html"><span aria-hidden="true">⚙</span>服务设置</a></nav><div class="sidebar-bottom"><div class="release-meta"><strong id="currentVersion">读取版本…</strong><time id="releaseTime">发行时间待获取</time></div><div class="version-actions"><button id="checkUpdate" type="button">检测更新</button><button id="applyUpdate" type="button" hidden>更新</button></div><p id="updateStatus" class="update-message" role="status" hidden></p></div></aside>
   <main class="workspace">
@@ -15,7 +15,10 @@
             <button type="button" data-filter="failed">失败</button>
             <button type="button" data-filter="completed">已下载</button>
           </div>
-          <select id="jobSort" aria-label="任务排序"><option value="new">最近添加</option><option value="episode">剧名 · 集号升序</option><option value="reverse">剧名 · 集号降序</option></select>
+          <div class="queue-display">
+            <select id="jobView" aria-label="显示方式"><option value="group">按剧集和季分组</option><option value="list">列表视图</option></select>
+            <select id="jobSort" aria-label="任务排序"><option value="new">最近添加</option><option value="episode">剧名 · 集号升序</option><option value="reverse">剧名 · 集号降序</option></select>
+          </div>
         </div>
         <div class="job-batch-toolbar" role="group" aria-label="批量管理下载任务">
           <label class="check job-select-all"><input id="selectAllJobs" type="checkbox" disabled>全选当前筛选</label>
@@ -26,6 +29,7 @@
         <div class="queue-columns" aria-hidden="true"><span>影片 / 分集</span><span>状态</span><span>进度 / 文件信息</span><span>操作</span></div>
       </div>
       <div id="jobBatchResult" class="job-batch-result" role="status" hidden></div>
+      <p id="queueHint" class="field-hint" hidden>统计不受筛选影响。缺集包含已知首末集之间的缺号和未完成集，非标准分集按任务计。电影单独列出。</p>
       <div id="jobList" class="job-list" role="list" aria-label="下载任务"></div>
     </section>
   </main>

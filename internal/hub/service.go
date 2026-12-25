@@ -362,7 +362,11 @@ func enqueue(st *State, v Video, l Line, eps []Episode, season int, mediaType st
 			continue
 		}
 		now := time.Now()
-		st.Jobs = append(st.Jobs, Job{ID: uid(), SourceID: v.SourceID, VideoID: v.ID, Title: v.Title, Year: v.Year, Plot: v.Plot, Poster: v.Poster, LineID: l.ID, MediaType: mediaType, Episode: ep, Season: season, Status: "queued", MediaDir: mediaDir, CreatedAt: now, UpdatedAt: now})
+		job := Job{ID: uid(), SourceID: v.SourceID, VideoID: v.ID, Title: v.Title, Year: v.Year, Plot: v.Plot, Poster: v.Poster, LineID: l.ID, MediaType: mediaType, Episode: ep, Season: season, Status: "queued", MediaDir: mediaDir, CreatedAt: now, UpdatedAt: now}
+		if !assignArchive(st.Jobs, &job) {
+			continue
+		}
+		st.Jobs = append(st.Jobs, job)
 		n++
 	}
 	return n
@@ -509,6 +513,9 @@ func (s *Service) checkFollow(ctx context.Context, f Follow) {
 				}
 			}
 			current.NewCount += len(added)
+			if len(added) > 0 {
+				current.LastUpdate = current.LastCheck
+			}
 			addedCount = len(added)
 			current.Video = v
 			current.LastError = ""
@@ -571,7 +578,15 @@ func (s *Service) JobAction(id, action string) error {
 					return errors.New("已入库文件请在媒体目录管理")
 				}
 				j.Status = "canceled"
-			case "resume":
+			case "resume", "fallback":
+				if action == "fallback" && (j.Status != "failed" || !canFallback(*j)) {
+					return errors.New("跨站补集仅支持有明确年份和集号的失败剧集")
+				}
+				if j.Status != "paused" {
+					j.FallbackOnly = action == "fallback"
+					j.TriedSources = nil
+					j.TransferSource = ""
+				}
 				if j.Status != "paused" && j.Status != "failed" && j.Status != "canceled" {
 					return errors.New("当前任务不能重试")
 				}

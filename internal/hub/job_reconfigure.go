@@ -110,6 +110,7 @@ func (s *Service) ReconfigureJob(ctx context.Context, id string, input JobReconf
 		return err
 	}
 	next := current
+	next.FallbackOnly, next.TriedSources, next.TransferSource = false, nil, ""
 	next.LineID, next.Episode, next.Season = line.ID, episode, input.Season
 	if err := requireUnpublishedJob(next); err != nil {
 		return err

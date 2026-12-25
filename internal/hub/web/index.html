@@ -7,7 +7,7 @@
   <title>首页 · 片库</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/hls.min.js" defer></script><script src="/app.js" defer></script><script src="/update.js" defer></script><script src="/detail.js" defer></script>
-</head>
+<link rel="stylesheet" href="/overview.css"><link rel="stylesheet" href="/search.css"><script src="/overview.js" defer></script></head>
 <body data-page="search">
   <aside class="sidebar">
     <a class="brand" href="/" aria-label="片库首页"><span class="brand-mark" aria-hidden="true">▣</span><span>片库<small>shipin</small></span></a>
@@ -25,6 +25,7 @@
     <section class="page" aria-label="影片发现">
       <div class="section-head home-heading"><div><h2 id="resultsTitle">默认站源片库</h2><p id="searchSummary">正在读取首页内容…</p></div><div class="home-actions"><button id="goHome" type="button" hidden>返回首页</button><button id="reloadHome" type="button">刷新首页</button></div></div>
       <form id="searchForm" class="searchbar"><label class="sr-only" for="keyword">剧集名称</label><input id="keyword" placeholder="搜索剧名" maxlength="100" required><label class="sr-only" for="searchSource">搜索站源</label><select id="searchSource"><option value="">全部已启用资源站</option></select><button class="primary" id="searchButton" type="submit">搜索</button></form>
+      <section id="recentOverview" hidden></section>
       <div id="homeCategories" class="home-categories" aria-label="影片分类"></div>
       <p id="searchErrors" role="status"></p>
       <div id="results" class="posters" aria-live="polite"><div class="empty">正在加载默认站源…</div></div>

@@ -253,6 +253,10 @@ func (s *Service) Handler() http.Handler {
 		writeJSON(w, 202, map[string]bool{"updating": true})
 		return nil
 	})
+	api("GET /api/overview", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, 200, s.overview())
+		return nil
+	})
 	api("GET /api/state", func(w http.ResponseWriter, r *http.Request) error {
 		if r.URL.Query().Get("view") == "catalog" {
 			sources, active := s.Store.CatalogState()
@@ -532,6 +536,13 @@ func (s *Service) Handler() http.Handler {
 		return nil
 	})
 	api("POST /api/jobs/{id}/{action}", func(w http.ResponseWriter, r *http.Request) error {
+		if r.PathValue("action") == "fallback" {
+			if err := s.JobAction(r.PathValue("id"), "fallback"); err != nil {
+				return err
+			}
+			writeJSON(w, 200, map[string]bool{"saved": true})
+			return nil
+		}
 		if r.PathValue("action") == "reconfigure" {
 			var input JobReconfigure
 			if err := decode(w, r, &input); err != nil {

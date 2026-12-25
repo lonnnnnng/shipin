@@ -80,7 +80,7 @@ func jobPath(j Job) string {
 		}
 		return filepath.Join(j.MediaDir, name+" ["+identity(j.SourceID+":"+j.VideoID)+"]", name+".mp4")
 	}
-	series := title + " [" + identity(j.SourceID+":"+j.VideoID) + "]"
+	series := title + " [" + archiveID(j) + "]"
 	return filepath.Join(j.MediaDir, series, fmt.Sprintf("Season %02d", j.Season), fmt.Sprintf("%s S%02dE%02d [%s].mp4", title, j.Season, j.Episode.Number, j.Episode.Key))
 }
 
@@ -217,28 +217,7 @@ func (s *Service) runJob(ctx context.Context, j Job) {
 		}
 		return
 	}
-	v, e := s.Detail(ctx, j.SourceID, j.VideoID)
-	if e != nil {
-		s.finishError(j, e)
-		return
-	}
-	line, e := findLine(v, j.LineID)
-	if e != nil {
-		s.finishError(j, e)
-		return
-	}
-	var ep Episode
-	for _, candidate := range line.Episodes {
-		if candidate.Key == j.Episode.Key {
-			ep = candidate
-			break
-		}
-	}
-	if ep.URL == "" {
-		s.finishError(j, errors.New("该分集已从资源站移除，请重新选择线路"))
-		return
-	}
-	src, e := s.source(j.SourceID)
+	ep, src, e := s.resolveTransfer(ctx, j)
 	if e != nil {
 		s.finishError(j, e)
 		return

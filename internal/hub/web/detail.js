@@ -28,6 +28,7 @@ function suggestMediaType() {
 }
 
 function refreshMediaTypeHint() {
+ if(!$('detailMediaType')||!$('detailMediaTypeHint'))return;
  const choice = $('detailMediaType').value;
  const guessed = suggestMediaType() === 'movie' ? '电影' : '剧集';
  $('detailMediaTypeHint').textContent = choice === 'auto' ? '自动识别：' + guessed : (choice === 'movie' ? '电影' : '剧集');
@@ -114,6 +115,23 @@ function updateSelection() {
  $('selectAll').textContent = count && count === boxes.length ? '清空选择' : '全选下载';
 }
 
+let detailJobs=[];
+function episodeStatuses(jobs,video,season){
+ const statuses=new Map();
+ for(const job of jobs){
+  if(job.sourceId!==video.sourceId||job.videoId!==video.id||job.season!==season)continue;
+  if(statuses.get(job.episode.key)!=='completed')statuses.set(job.episode.key,job.status);
+ }
+ return statuses;
+}
+function markEpisodeStatuses(){
+ const statuses=episodeStatuses(detailJobs,detail,Number($('detailSeason').value));
+ for(const badge of $('episodes').querySelectorAll('.episode-state')){
+  const status=statuses.get(badge.dataset.key);
+  badge.textContent=labels[status]||'';badge.dataset.status=status||'';
+ }
+}
+$('detailSeason').oninput=markEpisodeStatuses;
 function renderEpisodes() {
  const root = $('episodes'); root.replaceChildren();
  const episodes = detailLine?.episodes || [];
@@ -133,8 +151,10 @@ function renderEpisodes() {
   const play = button(episode.name, () => playEpisode(episode));
   play.className = 'episode-play'; play.dataset.key = episode.key;
   play.setAttribute('aria-label', '播放 ' + episode.name); play.setAttribute('aria-pressed','false');
-  row.append(choice, play); root.append(row);
+  const badge=el('small','','episode-state');badge.dataset.key=episode.key;
+  row.append(choice, play, badge); root.append(row);
  }
+ markEpisodeStatuses();
  updateSelection();
 }
 
@@ -144,11 +164,12 @@ async function openDetail(video) {
  if (request !== detailSequence) return;
  stopPreview();
  detail = result;
+ detailJobs=[];
  // long: 剧名推断只作为季号初值，用户可以核对线路和季号后再创建下载或追更。
  detailLine = detail.lines.find(line => line.id === video.lineId) || detail.lines[0];
  detailSeason = video.season || inferSeason(detail.title);
  $('detailSeason').value = detailSeason;
- $('detailMediaType').value = 'auto';
+ if($('detailMediaType'))$('detailMediaType').value = 'auto';
  refreshMediaTypeHint();
  $('detailLine').replaceChildren(...detail.lines.map(line => { const option=el('option',line.name);option.value=line.id;return option; }));
  $('detailLine').value = detailLine?.id || '';
@@ -166,16 +187,25 @@ async function openDetail(video) {
  $('detailActionStatus').hidden = true;
  renderEpisodes();
  if (!$('detailDialog').open) $('detailDialog').showModal();
+ // 不覆盖首页的轻量快照；状态晚到也不重建分集，以保留勾选和播放。
+ try{
+  const {state}=await api('state');
+  if(request!==detailSequence||!$('detailDialog').open)return;
+  detailJobs=(state.jobs||[]).filter(job=>job.sourceId===detail.sourceId&&job.videoId===detail.id);
+  markEpisodeStatuses();
+ }catch{
+  if(request===detailSequence)$('episodeHint').textContent+=' · 下载状态不可用';
+ }
 }
 
 function selection() {
  const season=Number($('detailSeason').value);
  if(!Number.isInteger(season)||season<1||season>999)throw new Error('季号必须为 1–999 的整数');
- return {sourceId:detail.sourceId,videoId:detail.id,lineId:detailLine?.id || '',season,mediaType:$('detailMediaType').value,keys:[...$('episodes').querySelectorAll('input:checked')].map(node => node.value),autoDownload:$('autoDownload').checked,backfill:$('backfill').checked};
+ return {sourceId:detail.sourceId,videoId:detail.id,lineId:detailLine?.id || '',season,mediaType:$('detailMediaType')?.value||'auto',keys:[...$('episodes').querySelectorAll('input:checked')].map(node => node.value),autoDownload:$('autoDownload').checked,backfill:$('backfill').checked};
 }
 
 $('detailLine').onchange=()=>{stopPreview();playingEpisode=null;detailLine=detail.lines.find(line=>line.id===$('detailLine').value);renderEpisodes();highlightPlaying();$('playerEmpty').hidden=false;setPlayerStatus('线路已切换，请重新选择分集。');refreshMediaTypeHint();};
-$('detailMediaType').onchange=refreshMediaTypeHint;
+if($('detailMediaType'))$('detailMediaType').onchange=refreshMediaTypeHint;
 
 async function detailAction(node, action) {
  node.disabled = true; $('detailActionStatus').hidden = true;

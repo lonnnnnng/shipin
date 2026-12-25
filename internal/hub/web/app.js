@@ -70,6 +70,19 @@ function loadSettings() {const form = $('settingsForm'), cfg = snapshot.state.se
 if ($('settingsForm')) $('settingsForm').onsubmit = e => {e.preventDefault(); const form=e.target; act(form.querySelector('button.primary'),async() => {const cfg={...snapshot.state.settings}; for(const key of Object.keys(cfg)){const n=form.elements.namedItem(key); if(n) cfg[key]=n.type==='checkbox'?n.checked:n.type==='number'?Number(n.value):n.value;} cfg.embyKey=form.elements.embyKey.value; await api('settings',{settings:cfg,clearEmbyKey:form.elements.clearEmbyKey.checked}); form.elements.embyKey.value=''; form.elements.clearEmbyKey.checked=false; settingsLoaded=false; await refresh(); notice('设置已保存');});};
 if ($('searchForm')) $('searchForm').onsubmit = e => {e.preventDefault(); collectionMode = 'search'; page = 1; lastSearch={q:$('keyword').value.trim(),sourceId:$('searchSource').value}; searchCache = null; search();};
 function renderPoster(v) {
+ if(v.variants?.length>1){
+  const card=el('div',undefined,'search-group'),picker=el('select');
+  picker.setAttribute('aria-label','选择《'+v.title+'》的资源站');
+  v.variants.forEach((item,i)=>{
+   const option=el('option',[item.sourceName,item.year,item.remarks].filter(Boolean).join(' · '));
+   option.value=String(i);picker.append(option);
+  });
+  const chosen=v.selected||0;
+  picker.value=String(chosen);
+  card.append(renderPoster(v.variants[chosen]),el('small',v.variants.length+' 个版本 · 选择站源'),picker);
+  picker.onchange=()=>{v.selected=Number(picker.value);card.firstElementChild.replaceWith(renderPoster(v.variants[v.selected]));};
+  return card;
+ }
  const n=button('',() => openDetail(v)); n.className='poster';
  const art=el('div',undefined,'poster-art');
  const placeholder=el('span',undefined,'poster-placeholder');
@@ -121,8 +134,10 @@ function saveCatalog(){
  if(!old||Date.now()-old.time>freshFor||JSON.stringify(data)!==JSON.stringify(old.data))writeCache(CATALOG_KEY,{time:Date.now(),data});
 }
 // 详情始终重新获取，持久缓存只保存列表字段，不保存线路和播放地址。
-function posterFields({id,title,sourceId,sourceName,poster,year,remarks}){
- return {id,title,sourceId,sourceName,poster,year,remarks};
+function posterFields({id,title,sourceId,sourceName,poster,year,remarks,variants,selected}){
+ const item={id,title,sourceId,sourceName,poster,year,remarks};
+ if(variants){item.variants=variants.map(posterFields);item.selected=selected;}
+ return item;
 }
 function homeEntries(){
  const entries=readCache(HOME_KEY,[]);
@@ -175,8 +190,9 @@ async function search() {
  if (!lastSearch) return;
  await act($('searchButton'),async()=>{
   const request=++searchRequestSeq, requestedPage=page, query={...lastSearch};
-  collectionMode='search';$('homeCategories').hidden=true;$('goHome').hidden=false;$('reloadHome').hidden=true;$('pagination').hidden=true;
+  collectionMode='search';if($('recentOverview'))$('recentOverview').hidden=true;$('homeCategories').hidden=true;$('goHome').hidden=false;$('reloadHome').hidden=true;$('pagination').hidden=true;
   $('searchSummary').textContent='正在搜索资源站…';$('resultsTitle').textContent='搜索“'+query.q+'”';
+  $('searchErrors').textContent='';
   const key=query.sourceId+'\u0000'+query.q;
   if (!searchCache||searchCache.key!==key) searchCache={key,videos:[],remotePage:0,hasMore:true,errors:{}};
   const cache=searchCache;
@@ -194,65 +210,78 @@ async function search() {
   updateCollectionPagination(cache,requestedPage,videos.length);
  });
 }
-// long: 逐源接收搜索事件并即时上屏；搜索词拼接自流式结果，翻页时同样用 searchCache 切 20 条本地页。
-function streamSearch(request,requestedPage,query,cache) {
- return new Promise((resolve,reject)=>{
-  const root=$('results');root.replaceChildren();
-  cache.videos=[];cache.remotePage=0;cache.hasMore=true;cache.errors={};cache.pages={};
-  let checked=0,total=0,loaded=0,finished=false;
-  const finish=summary=>{
-   if(finished)return;finished=true;
-   if(collectionMode!=='search'||request!==searchRequestSeq||cache!==searchCache){resolve();return;}
-   if(summary&&summary.error){$('searchSummary').textContent='搜索失败：'+summary.error;resolve();return;}
-   const visible=cache.videos.slice((requestedPage-1)*collectionPageSize,requestedPage*collectionPageSize);
-   if(visible.length)showCollection(visible,'没有找到剧集，可以换个剧名或资源站再试');
-   else if(!root.children.length)empty(root,'没有找到剧集，可以换个剧名或资源站再试');
-   const errors=Object.keys(cache.errors);
-   $('searchErrors').textContent=errors.length?errors.length+' 个资源站未响应：'+errors.join('、'):'';
-   $('searchSummary').textContent=total?'已检测 '+checked+'/'+total+' 个资源站 · 已载入 '+loaded+' 条结果':'没有已启用的资源站';
-   cache.hasMore=Object.values(cache.pages).some(n=>n>((cache.videos.length/collectionPageSize)|0));
-   updateCollectionPagination(cache,requestedPage,visible.length);
-   resolve();
-  };
-  const controller=new AbortController();
-  fetch('/api/search/stream?'+new URLSearchParams({...query,page:requestedPage}),{signal:controller.signal}).then(async response=>{
-   if(!response.ok||!response.body){const result=await response.json().catch(()=>({}));throw new Error(result.error||'搜索失败，请稍后重试');}
-   const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
-   for(;;){
-    const {done,value}=await reader.read();
-    if(done)break;
-    buffer+=decoder.decode(value,{stream:true});
-    let index;
-    while((index=buffer.indexOf('\n\n'))>=0){
-     const chunk=buffer.slice(0,index);buffer=buffer.slice(index+2);
-     if(!chunk.startsWith('data: '))continue;
-     const event=JSON.parse(chunk.slice(6));
-     if(event.total)total=event.total;
-     if(event.sourceId){
-      checked++;
-      if(event.error){cache.errors[event.sourceName]=event.error;}
-      else{
-       cache.pages[event.sourceId]=event.pageCount||1;
-       if(event.videos&&event.videos.length){
-        cache.videos.push(...event.videos);loaded+=event.videos.length;
-        if(collectionMode==='search'&&request===searchRequestSeq&&cache===searchCache){
-         const visible=cache.videos.slice((requestedPage-1)*collectionPageSize,requestedPage*collectionPageSize);
-         root.replaceChildren(...visible.map(renderPoster));
-        }
-       }
-      }
-      if(collectionMode==='search'&&request===searchRequestSeq&&cache===searchCache){
-       const errors=Object.keys(cache.errors);
-       $('searchErrors').textContent=errors.length?errors.length+' 个资源站未响应：'+errors.join('、'):'';
-       $('searchSummary').textContent='已检测 '+checked+'/'+(total||checked)+' 个资源站 · 已载入 '+loaded+' 条结果';
-      }
-     }
-     if(event.done)finish(event);
-    }
+// 同名结果按首次到达顺序占一个位置。站源与影片 ID 才是详情身份，年份、备注在选源时区分。
+function searchTitleKey(title){return title.normalize('NFKC').replace(/\s+/g,'').toLowerCase();}
+function mergeSearchVideos(groups,byTitle,videos){
+ for(const video of videos){
+  const key=searchTitleKey(video.title);
+  const item=posterFields(video);
+  let group=byTitle.get(key);
+  if(!group){
+   group={...item,variants:[],selected:0};groups.push(group);byTitle.set(key,group);
+  }
+  if(!group.variants.some(v=>v.sourceId===item.sourceId&&v.id===item.id))group.variants.push(item);
+ }
+}
+async function readSearchPage(query,remotePage,onSource){
+ const response=await fetch('/api/search/stream?'+new URLSearchParams({...query,page:remotePage}));
+ if(!response.ok||!response.body){const result=await response.json().catch(()=>({}));throw new Error(result.error||'搜索失败，请稍后重试');}
+ const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
+ try{
+  for(;;){
+   const {done,value}=await reader.read();
+   if(done)throw new Error('搜索连接中断，请重试');
+   buffer+=decoder.decode(value,{stream:true});
+   let index;
+   while((index=buffer.indexOf('\n\n'))>=0){
+    const chunk=buffer.slice(0,index);buffer=buffer.slice(index+2);
+    if(!chunk.startsWith('data: '))continue;
+    const event=JSON.parse(chunk.slice(6));
+    if(event.done){if(event.error)throw new Error(event.error);return event;}
+    if(event.sourceId)onSource(event);
    }
-   finish();
-  }).catch(e=>{if(e.name==='AbortError'){resolve();return;}if(collectionMode==='search'&&request===searchRequestSeq&&cache===searchCache){const root=$('results');if(!root.children.length)empty(root,'搜索失败：'+e.message);$('searchSummary').textContent='搜索失败';}reject(e);});
- });
+  }
+ }finally{await reader.cancel();}
+}
+async function streamSearch(request,requestedPage,query,cache) {
+ const current=()=>collectionMode==='search'&&request===searchRequestSeq&&cache===searchCache;
+ const start=(requestedPage-1)*collectionPageSize,end=start+collectionPageSize;
+ const visible=()=>cache.videos.slice(start,end);
+ const root=$('results');root.replaceChildren(...visible().map(renderPoster));
+ const byTitle=new Map(cache.videos.map(v=>[searchTitleKey(v.title),v]));
+ try{
+  while(cache.hasMore&&(cache.pendingPage||cache.videos.length<end)){
+   const remotePage=cache.remotePage+1;
+   // 中断时下次重读本远端页，避免已收到 20 个片名却漏掉尚未返回的站源。
+   cache.pendingPage=true;
+   let checked=0,hasMore=false;
+   const summary=await readSearchPage(query,remotePage,event=>{
+    if(!current())return;
+    checked++;
+    if(event.error)cache.errors[event.sourceName]=event.error;
+    else{
+     delete cache.errors[event.sourceName];
+     if(event.pageCount>remotePage)hasMore=true;
+     mergeSearchVideos(cache.videos,byTitle,event.videos||[]);
+     root.replaceChildren(...visible().map(renderPoster));
+    }
+    $('searchSummary').textContent='已检测 '+checked+' 个资源站 · 已聚合 '+cache.videos.length+' 个片名';
+   });
+   if(!current())return;
+   cache.pendingPage=false;cache.remotePage=remotePage;cache.total=summary.total;
+   cache.hasMore=remotePage<10000&&(hasMore||Object.values(summary.pages||{}).some(n=>n>remotePage));
+  }
+ }catch(error){
+  if(!current())return;
+  if(!root.children.length)empty(root,'搜索失败：'+error.message);
+  $('searchSummary').textContent='搜索失败';updateCollectionPagination(cache,requestedPage,visible().length);throw error;
+ }
+ const items=visible();
+ if(!items.length)empty(root,'没有找到剧集，可以换个剧名或资源站再试');
+ const errors=Object.keys(cache.errors);
+ $('searchErrors').textContent=errors.length?errors.length+' 个资源站未响应：'+errors.join('、'):'';
+ $('searchSummary').textContent=cache.total?'已检测 '+cache.total+' 个资源站 · 已聚合 '+cache.videos.length+' 个片名':'没有已启用的资源站';
+ updateCollectionPagination(cache,requestedPage,items.length);
 }
 if ($('goHome')) $('goHome').onclick=()=>{page=1;homeTypeID='';loadHome();};
 if ($('reloadHome')) $('reloadHome').onclick=()=>act($('reloadHome'),async()=>{page=1;await loadHome(true);});
@@ -306,9 +335,15 @@ function restoreViewState() {
   if (saved && saved.scrollY) requestAnimationFrame(() => window.scrollTo(0, saved.scrollY));
 }
 function restoreSearchView() {
- $('homeCategories').hidden = true; $('goHome').hidden = false; $('reloadHome').hidden = true;
  $('keyword').value = lastSearch.q || '';
  $('searchSource').value = lastSearch.sourceId || '';
+ // 旧版全源缓存为原始远端页，没有可靠的本地页与站源映射。
+ if(!lastSearch.sourceId&&searchCache.videos.some(v=>!v.variants)){
+  page=1;searchCache=null;search();return;
+ }
+ if($('recentOverview'))$('recentOverview').hidden=true;
+ $('homeCategories').hidden = true; $('goHome').hidden = false; $('reloadHome').hidden = true;
+ if(searchCache.pendingPage){search();return;}
  $('resultsTitle').textContent = '搜索“' + lastSearch.q + '”';
  const visible = searchCache.videos.slice((page - 1) * collectionPageSize, page * collectionPageSize);
  showCollection(visible, '没有找到剧集，可以换个剧名或资源站再试');
@@ -317,7 +352,6 @@ function restoreSearchView() {
  $('searchErrors').textContent = errors.length ? errors.length + ' 个资源站未响应：' + errors.join('、') : '';
  updateCollectionPagination(searchCache, page, visible.length);
 }
-function renderFollows(){const root=$('followList');root.replaceChildren();if(!snapshot.state.follows.length){empty(root,'还没有追更，打开剧集详情后选择“加入追更”');return;}snapshot.state.follows.forEach(f=>{const row=el('article',undefined,'follow-row'),main=el('div',undefined,'follow-main');main.append(el('h3',f.video.title),el('p',f.video.sourceName+' / 第 '+f.season+' 季 / '+f.known.length+' 集已记录 / 累计发现 '+f.newCount+' 集更新'),el('p','上次检查：'+new Date(f.lastCheck).toLocaleString()));if(f.lastError)main.append(el('p',f.lastError,'error-text'));const actions=el('div',undefined,'actions');const action=(name,cmd)=>actions.append(button(name,async()=>{await api('follows/'+f.id+'/'+cmd,{});await refresh();}));actions.append(button('查看分集',()=>openDetail({sourceId:f.video.sourceId,id:f.video.id,season:f.season,lineId:f.lineId})));action(f.autoDownload?'自动下载：开':'自动下载：关','auto');action(f.enabled?'暂停追更':'恢复追更','toggle');actions.append(button('移除',async()=>{if(confirm('移除此剧的追更？下载任务和文件会保留。')){await api('follows/'+f.id+'/remove',{});await refresh();}}));row.append(main,el('span',f.enabled?'追更中':'已暂停','badge'),actions);root.append(row);});}
 let sourceSignature;
 function renderSources(){
  const root=$('sourceList'), sources=snapshot.state.sources;
