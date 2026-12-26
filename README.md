@@ -58,8 +58,8 @@
 | **搜索与详情** | 全源搜索、线路/分集选择、影片与剧集详情 | 全源搜索用 SSE 渐进返回，每个站源的结果先到先显示 |
 | **自动追更** | 保存追更快照，按 `checkMinutes` 检查新集 | 可只记录更新，也可自动加入下载队列 |
 | **HLS 下载** | 解析 VOD 播放列表，多线程拉取分片后封装 | AES-128、BYTERANGE、fMP4 初始化分片；不做转码 |
-| **下载队列** | 并发下载、进度/速度、暂停、继续、取消、重试、换线路、改季号 | 按任务批量暂停/继续/删除；支持等待磁盘空间 |
-| **跨站补集** | 主站失败后按配置顺序尝试其他启用站源 | 默认自动按资源站列表顺序；可在设置中手动勾选并调整优先级，资源站页显示补集序号，任务显示已尝试站源 |
+| **下载队列** | 并发下载、进度/速度、暂停、继续、取消、重试、换线路、改季号 | 每项显示下载源，补集任务另显示补集源；按任务批量暂停/继续/删除；支持等待磁盘空间 |
+| **跨站补集** | 主站失败后按配置顺序尝试其他启用站源 | 默认自动按资源站列表顺序；可在设置中手动勾选并调整优先级，资源站页显示补集序号，任务显示补集源与已尝试站源 |
 | **媒体整理** | FFprobe 校验 MP4，按媒体类型归档，生成 NFO | 稳定目录名与文件名校验；不覆盖无凭据的已有文件 |
 | **Emby 入库** | 请求 Emby 扫描，回查 Emby 是否识别为本地 MP4 | `waiting` / `confirmed` / `error` 三种入库状态 |
 | **运行保障** | 单实例锁、事务写入与备份、临时文件清理、在线更新 | SHA-256 校验、健康检查、失败回滚 |
@@ -114,7 +114,7 @@ mkdir shipin-quickstart
 cd shipin-quickstart
 set -euo pipefail
 
-version=v0.7.3
+version=v0.7.4
 case "$(uname -m)" in
   x86_64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
@@ -388,7 +388,7 @@ systemd 用户服务的 `ExecStart` 在 `~/.config/systemd/user/shipin.service`�
 go test ./...
 go test -race ./...
 go vet ./...
-SHIPIN_VERSION=v0.7.3 ./scripts/build-linux.sh
+SHIPIN_VERSION=v0.7.4 ./scripts/build-linux.sh
 ```
 
 `SHIPIN_VERSION` 通过 `-ldflags` 注入 `shipin/internal/hub.Version`（默认 `dev`），健康检查会据此确认升级后运行的是新进程；`SHIPIN_RELEASE_TIME` 可注入发行时间。

@@ -23,14 +23,14 @@ class NodeStub {
  append(...nodes){for(const n of nodes)this.insertBefore(n);}
  replaceWith(n){this.parent.insertBefore(n,this);this.remove();}
 }
-function queue(jobs){
+function queue(jobs,sources=[]){
  const controls={},calls=[];
  const $=id=>controls[id]??=new NodeStub();
  const el=(...args)=>new NodeStub(...args);
  const button=(text,onclick)=>Object.assign(el('button',text),{onclick});
  $('jobView').value='group';$('jobSort').value='episode';
  const context=vm.createContext({$,el,button,iconButton:button,labels:{},empty(){},
-  window:el(),document:el(),snapshot:{state:{jobs,settings:{}}},
+  window:el(),document:el(),snapshot:{state:{jobs,settings:{},sources}},
   api:(url,body)=>calls.push([url,JSON.stringify(body)]),refresh:()=>calls.push('refresh')});
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../internal/hub/web/jobs.js'),'utf8'),context);
  context.renderJobs();return {...context,calls};
@@ -66,4 +66,12 @@ test('不同季分开，电影单列，切换列表与排序后只对失败剧�
  const buttons=root.children.flatMap(row=>row.children[3].children).filter(b=>b.textContent==='跨站重试');
  assert.equal(buttons.length,1);await buttons[0].onclick();
  assert.deepEqual(calls,[['jobs/a%2Fb/fallback','{}'],'refresh']);
+});
+test('每条任务显示下载源，补集任务同时显示补集源',()=>{
+ const jobs=[{...ep(1),sourceId:'a'},{...ep(2),sourceId:'a',transferSource:'B资源',triedSources:['b']}];
+ const {$,renderJobs}=queue(jobs,[{id:'a',name:'A资源'},{id:'b',name:'B资源'}]);
+ $('jobView').value='list';$('jobView').onchange();
+ const rows=$('jobList').children,texts=row=>[row.textContent,...row.children.flatMap(texts)].filter(Boolean).join(' | ');
+ assert.match(texts(rows[0]),/下载源：A资源/);assert.doesNotMatch(texts(rows[0]),/补集源：/);
+ assert.match(texts(rows[1]),/下载源：A资源/);assert.match(texts(rows[1]),/补集源：B资源/);assert.match(texts(rows[1]),/已尝试：B资源/);
 });

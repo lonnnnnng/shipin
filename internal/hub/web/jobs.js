@@ -106,6 +106,9 @@ function formatBytes(bytes) {
  while(bytes>=1024&&i<units.length-1){bytes/=1024;i++;}
  return bytes.toLocaleString('zh-CN',{maximumFractionDigits:i?1:0})+' '+units[i];
 }
+function jobSourceName(id) {
+ return snapshot?.state?.sources?.find(source=>source.id===id)?.name||id||'未知';
+}
 function createJobRow(job) {
    const row=el('div',undefined,'task'),main=el('div',undefined,'task-main');
    row.setAttribute('role','listitem');row.dataset.id=job.id;
@@ -114,8 +117,9 @@ function createJobRow(job) {
   checkbox.onchange=()=>{if(checkbox.checked)selectedJobIDs.add(job.id);else selectedJobIDs.delete(job.id);updateJobSelection();};choice.append(checkbox);
    const info=el('div',undefined,'task-info');
    info.append(title,el('p',job.episode.name+' · '+(job.mediaType==='movie'?'电影':'第 '+job.season+' 季')+(job.attempts>1?' · 尝试 '+job.attempts+' 次':''),'task-meta'));
+   if(job.sourceId){const line=el('small','下载源：'+jobSourceName(job.sourceId),'task-fallback task-source');line.title=line.textContent;info.append(line);}
    if(job.transferSource)info.append(el('small','补集源：'+job.transferSource,'task-fallback'));
-   if(job.triedSources?.length){const names=job.triedSources.map(id=>snapshot.state.sources.find(s=>s.id===id)?.name||id);const line=el('small','已尝试：'+names.join(' → '),'task-fallback');line.title=names.join(' → ');info.append(line);}
+   if(job.triedSources?.length){const names=job.triedSources.map(jobSourceName);const line=el('small','已尝试：'+names.join(' → '),'task-fallback');line.title=names.join(' → ');info.append(line);}
    main.append(choice,info);
   const metrics=el('div',undefined,'task-metrics');
   if(job.status==='downloading'){
@@ -253,7 +257,7 @@ function renderJobs() {
  for(const [id,{row}] of jobRows)if(!visible.has(id)){row.remove();jobRows.delete(id);}
  for(const job of jobs){
   const previous=jobRows.get(job.id);
-  const key=JSON.stringify([job.updatedAt,job.title,job.episode.name,job.season,job.mediaType,job.status,job.progress,job.speed,job.attempts,job.error,job.cleanupError,job.waitingForSpace,job.sizeBytes,job.completedAt,job.output,job.embyMedia?.state,job.embyMedia?.error,snapshot.state.settings.embyEnabled,job.nextAttempt,new Date(job.nextAttempt)>new Date(),batchPending,deletionPending]);
+  const key=JSON.stringify([job.updatedAt,job.title,job.episode.name,job.season,job.mediaType,job.status,job.progress,job.speed,job.attempts,job.error,job.cleanupError,job.waitingForSpace,job.sizeBytes,job.completedAt,job.output,job.embyMedia?.state,job.embyMedia?.error,snapshot.state.settings.embyEnabled,job.nextAttempt,new Date(job.nextAttempt)>new Date(),job.sourceId,jobSourceName(job.sourceId),job.transferSource,job.triedSources?.join(','),batchPending,deletionPending]);
   let row=previous?.row;
   if(previous?.key!==key){
    row=createJobRow(job);
