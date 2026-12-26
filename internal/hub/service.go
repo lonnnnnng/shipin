@@ -161,9 +161,10 @@ type SourceCheckSummary struct {
 }
 
 const sourceCheckParallel = 6
+const sourceCheckTimeout = 60 * time.Second
 
 // SourceCheckEvent is one progress update from a parallel source check.
-// Stage is start, queued, connectivity, searchability, or complete.
+// Stage is start, queued, connectivity, searchability, downloadability, or complete.
 type SourceCheckEvent struct {
 	SourceID  string           `json:"sourceId,omitempty"`
 	Name      string           `json:"name,omitempty"`
@@ -213,7 +214,7 @@ func (s *Service) CheckSourcesStream(ctx context.Context, onEvent func(SourceChe
 				return
 			}
 			defer func() { <-sem }()
-			probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			probeCtx, cancel := context.WithTimeout(ctx, sourceCheckTimeout)
 			defer cancel()
 			var onStage func(stage, state string, step SourceProbeStep)
 			if onEvent != nil {

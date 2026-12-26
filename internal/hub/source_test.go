@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -90,8 +91,16 @@ func TestParseVideoStableEpisodeIDsAndFiltersNonHLS(t *testing.T) {
 }
 
 func TestCheckSourcesDisablesFailuresAndSelectsLowestLatency(t *testing.T) {
-	makeSite := func(delay time.Duration, searchable bool, status int) *httptest.Server {
+	makeSite := func(delay time.Duration, searchable, downloadable bool, status int) *httptest.Server {
 		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/play.m3u8" {
+				if !downloadable {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:1,\nsegment.ts\n#EXT-X-ENDLIST\n"))
+				return
+			}
 			if status != 200 {
 				w.WriteHeader(status)
 				return
@@ -103,13 +112,18 @@ func TestCheckSourcesDisablesFailuresAndSelectsLowestLatency(t *testing.T) {
 					return
 				}
 			}
+			if r.URL.Query().Get("wd") != "" {
+				_, _ = fmt.Fprintf(w, `{"code":1,"list":[{"vod_id":"7","vod_name":"测试影片","vod_pic":"https://example.com/p.jpg","vod_play_url":"第1集$http://%s/play.m3u8"}]}`, r.Host)
+				return
+			}
 			_, _ = w.Write([]byte(`{"code":1,"pagecount":2,"list":[{"vod_id":"7","vod_name":"测试影片","vod_pic":"https://example.com/p.jpg"}]}`))
 		}))
 	}
-	fast, slow, noSearch, offline := makeSite(2*time.Millisecond, true, 200), makeSite(35*time.Millisecond, true, 200), makeSite(0, false, 200), makeSite(0, false, 503)
+	fast, slow, noSearch, noDownload, offline := makeSite(2*time.Millisecond, true, true, 200), makeSite(35*time.Millisecond, true, true, 200), makeSite(0, false, true, 200), makeSite(0, true, false, 200), makeSite(0, false, false, 503)
 	defer fast.Close()
 	defer slow.Close()
 	defer noSearch.Close()
+	defer noDownload.Close()
 	defer offline.Close()
 	store, err := OpenStore(t.TempDir(), t.TempDir())
 	if err != nil {
@@ -122,6 +136,7 @@ func TestCheckSourcesDisablesFailuresAndSelectsLowestLatency(t *testing.T) {
 			{ID: "bad-search", Name: "不可搜索", API: noSearch.URL, Enabled: true},
 			{ID: "offline", Name: "连接失败", API: offline.URL, Enabled: true},
 			{ID: "fast", Name: "快源", API: fast.URL, Enabled: true},
+			{ID: "no-download", Name: "不可下载", API: noDownload.URL, Enabled: true},
 		}
 		return nil
 	}); err != nil {
@@ -133,7 +148,7 @@ func TestCheckSourcesDisablesFailuresAndSelectsLowestLatency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary.Total != 4 || summary.Available != 2 || summary.Disabled != 2 || summary.DefaultSource != "快源" {
+	if summary.Total != 5 || summary.Available != 2 || summary.Disabled != 3 || summary.DefaultSource != "快源" {
 		t.Fatalf("检测汇总错误: %+v", summary)
 	}
 	got := store.Snapshot().Sources
@@ -147,6 +162,9 @@ func TestCheckSourcesDisablesFailuresAndSelectsLowestLatency(t *testing.T) {
 		if source.ID == "offline" && (source.Enabled || source.CheckStatus != "unreachable") {
 			t.Fatalf("连接失败源未禁用: %+v", source)
 		}
+		if source.ID == "no-download" && (source.Enabled || source.CheckStatus != "undownloadable" || source.Probe == nil || source.Probe.Downloadability.Status != "failed") {
+			t.Fatalf("不可下载源未禁用: %+v", source)
+		}
 	}
 	home, err := service.Home(context.Background(), 1, "")
 	if err != nil || home.Source.ID != "fast" || len(home.Videos) != 1 || !home.HasMore {
@@ -154,8 +172,16 @@ func TestCheckSourcesDisablesFailuresAndSelectsLowestLatency(t *testing.T) {
 	}
 }
 
-func TestProbeAcceptsValidEmptySearchAndPreservesManualDisable(t *testing.T) {
+func TestCheckSourcesPreservesManualDisableAndReenablesAutoDisabled(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/play.m3u8" {
+			_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:1,\nsegment.ts\n#EXT-X-ENDLIST\n"))
+			return
+		}
+		if r.URL.Query().Get("wd") != "" {
+			_, _ = fmt.Fprintf(w, `{"code":1,"list":[{"vod_id":"7","vod_name":"测试影片","vod_play_url":"第1集$http://%s/play.m3u8"}]}`, r.Host)
+			return
+		}
 		_, _ = w.Write([]byte(`{"code":1,"list":[]}`))
 	}))
 	defer server.Close()
@@ -177,7 +203,7 @@ func TestProbeAcceptsValidEmptySearchAndPreservesManualDisable(t *testing.T) {
 	}
 	source := store.Snapshot().Sources[0]
 	if source.Enabled || source.CheckStatus != "ok" || source.Default {
-		t.Fatalf("空搜索结果或手动停用状态被误处理: %+v", source)
+		t.Fatalf("手动停用状态被误处理: %+v", source)
 	}
 	if err := store.Update(func(st *State) error { st.Sources[0].DisabledByCheck = true; return nil }); err != nil {
 		t.Fatal(err)

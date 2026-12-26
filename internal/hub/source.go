@@ -225,12 +225,13 @@ func chooseDefaultSource(sources []Source) {
 }
 
 type SourceProbe struct {
-	Status        string          `json:"status,omitempty"`
-	Error         string          `json:"error,omitempty"`
-	LatencyMS     int64           `json:"latencyMs,omitempty"`
-	CheckedAt     time.Time       `json:"checkedAt"`
-	Connectivity  SourceProbeStep `json:"connectivity"`
-	Searchability SourceProbeStep `json:"searchability"`
+	Status          string          `json:"status,omitempty"`
+	Error           string          `json:"error,omitempty"`
+	LatencyMS       int64           `json:"latencyMs,omitempty"`
+	CheckedAt       time.Time       `json:"checkedAt"`
+	Connectivity    SourceProbeStep `json:"connectivity"`
+	Searchability   SourceProbeStep `json:"searchability"`
+	Downloadability SourceProbeStep `json:"downloadability"`
 }
 
 type SourceProbeRequest struct {
@@ -322,6 +323,65 @@ func (c *CMS) probeRequest(ctx context.Context, s Source, values url.Values) (ma
 	return decoded, request, response, nil
 }
 
+// probeM3U8 fetches the first episode's M3U8 URL found in a source's search
+// result. A readable playlist is what turns connectivity and searchability
+// into a usable source.
+func (c *CMS) probeM3U8(ctx context.Context, s Source, raw string) SourceProbeStep {
+	started := time.Now()
+	step := SourceProbeStep{Status: "failed"}
+	defer func() { step.DurationMS = time.Since(started).Milliseconds() }()
+	u, err := webURL(raw)
+	if err != nil {
+		step.Error = "M3U8 地址无效"
+		return step
+	}
+	params := map[string]string{}
+	for key, values := range u.Query() {
+		if len(values) > 0 {
+			params[key] = values[0]
+		}
+	}
+	request := &SourceProbeRequest{Method: http.MethodGet, URL: u.String(), Params: params}
+	step.Request = request
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		step.Error = "M3U8 请求地址无效"
+		return step
+	}
+	req.Header.Set("User-Agent", "shipin/0.1")
+	for k, v := range s.Headers {
+		req.Header.Set(k, v)
+	}
+	res, err := c.Client.Do(req)
+	if err != nil {
+		step.Error = "M3U8 获取失败或超时"
+		return step
+	}
+	defer res.Body.Close()
+	b, readErr := io.ReadAll(io.LimitReader(res.Body, 16<<20+1))
+	if readErr != nil {
+		step.Error = "读取 M3U8 响应失败"
+		return step
+	}
+	preview, truncated := probeBodyPreview(b)
+	step.Response = &SourceProbeResponse{Status: res.StatusCode, Bytes: len(b), Truncated: truncated, Body: preview}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		step.Error = fmt.Sprintf("M3U8 资源返回 HTTP %d", res.StatusCode)
+		return step
+	}
+	if len(b) > 16<<20 {
+		step.Error = "M3U8 文件超过 16 MiB"
+		return step
+	}
+	body := strings.TrimSpace(strings.TrimPrefix(string(b), "\ufeff"))
+	if !strings.HasPrefix(body, "#EXTM3U") {
+		step.Error = "M3U8 内容不是有效的 HLS 片单"
+		return step
+	}
+	step.Status = "ok"
+	return step
+}
+
 func (c *CMS) ProbeSource(ctx context.Context, s Source) SourceProbe {
 	return c.probeSource(ctx, s, nil)
 }
@@ -335,6 +395,7 @@ func (c *CMS) probeSource(ctx context.Context, s Source, onStage func(stage, sta
 		probe.Error = err.Error()
 		probe.Connectivity = SourceProbeStep{Status: "failed", Error: err.Error(), Request: request, Response: response}
 		probe.Searchability = SourceProbeStep{Status: "skipped"}
+		probe.Downloadability = SourceProbeStep{Status: "skipped"}
 		if onStage != nil {
 			onStage("connectivity", "failed", probe.Connectivity)
 		}
@@ -361,12 +422,14 @@ func (c *CMS) probeSource(ctx context.Context, s Source, onStage func(stage, sta
 		probe.Status = status
 		probe.Error = message
 		probe.Searchability = SourceProbeStep{Status: "failed", Error: message, DurationMS: time.Since(started).Milliseconds(), Request: request, Response: response}
+		probe.Downloadability = SourceProbeStep{Status: "skipped"}
 		if onStage != nil {
 			onStage("searchability", "failed", probe.Searchability)
+			onStage("downloadability", "skipped", probe.Downloadability)
 		}
 		return probe
 	}
-	// long: 第一请求只判定接口可达，第二请求带 wd 验证 MacCMS 搜索协议；零结果仍可能是正常搜索。
+	// long: 第一请求只判定接口可达，第二请求带 wd 验证 MacCMS 搜索协议，再用第一条可播放片源的 M3U8 判定可下载性。
 	if err != nil {
 		return finishSearch("unsearchable", err.Error())
 	}
@@ -385,15 +448,41 @@ func (c *CMS) probeSource(ctx context.Context, s Source, onStage func(stage, sta
 			return finishSearch("unsearchable", "搜索结果缺少影片身份或名称")
 		}
 	}
-	latency := time.Since(started).Milliseconds()
-	if latency < 1 {
-		latency = 1
-	}
-	probe.Status = "ok"
-	probe.LatencyMS = latency
 	probe.Searchability = SourceProbeStep{Status: "ok", DurationMS: time.Since(started).Milliseconds(), Request: request, Response: response}
 	if onStage != nil {
 		onStage("searchability", "ok", probe.Searchability)
+		onStage("downloadability", "running", SourceProbeStep{Status: "running"})
+	}
+
+	downloadStarted := time.Now()
+	episodeURL := ""
+	for _, record := range list {
+		if video := parseVideo(s, record); len(video.Lines) > 0 && len(video.Lines[0].Episodes) > 0 {
+			episodeURL = video.Lines[0].Episodes[0].URL
+			break
+		}
+	}
+	if episodeURL == "" {
+		probe.Status = "undownloadable"
+		probe.Error = "搜索结果没有可用的 M3U8 片源"
+		probe.Downloadability = SourceProbeStep{Status: "failed", Error: probe.Error, DurationMS: time.Since(downloadStarted).Milliseconds()}
+	} else {
+		probe.Downloadability = c.probeM3U8(ctx, s, episodeURL)
+		if probe.Downloadability.Status != "ok" {
+			probe.Status = "undownloadable"
+			probe.Error = probe.Downloadability.Error
+		} else {
+			probe.Status = "ok"
+		}
+	}
+	if probe.Status == "ok" {
+		probe.LatencyMS = time.Since(started).Milliseconds()
+		if probe.LatencyMS < 1 {
+			probe.LatencyMS = 1
+		}
+	}
+	if onStage != nil {
+		onStage("downloadability", probe.Downloadability.Status, probe.Downloadability)
 	}
 	return probe
 }

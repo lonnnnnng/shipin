@@ -408,26 +408,30 @@ function fallbackOrderFor(sources, configured) {
  return configured.filter(id => enabled.some(s => s.id === id));
 }
 function sourceStepState(src, progress, key) {
- if(progress){
-  const p=progress[key];
-  if(p && p.status)return p.status;
-  if(progress.stage==='queued')return 'waiting';
-  if(progress.stage===key)return progress.state||'';
-  if(key==='searchability'&&progress.stage==='connectivity'&&progress.state==='ok')return 'waiting';
+  if(progress){
+   const p=progress[key];
+   if(p && p.status)return p.status;
+   if(progress.stage==='queued')return 'waiting';
+   if(progress.stage===key)return progress.state||'';
+   if(progress.stage==='connectivity'&&progress.state==='ok'&&(key==='searchability'||key==='downloadability'))return 'waiting';
+   if(progress.stage==='searchability'&&progress.state==='ok'&&key==='downloadability')return 'waiting';
+   if(progress.stage==='connectivity'&&progress.state==='failed'&&key!=='connectivity')return 'skipped';
+   if(progress.stage==='searchability'&&progress.state==='failed'&&key==='downloadability')return 'skipped';
+   return '';
+  }
+  const step=src.probe && src.probe[key];
+  if(step && step.status)return step.status;
+  if(src.checkStatus==='ok')return key==='downloadability'&&!src.probe?.downloadability?.status?'':'ok';
+  if(src.checkStatus==='unsearchable')return key==='connectivity'?'ok':key==='searchability'?'failed':'skipped';
+  if(src.checkStatus==='undownloadable')return key==='downloadability'?'failed':'ok';
+  if(src.checkStatus==='unreachable')return key==='connectivity'?'failed':'skipped';
   return '';
- }
- const step=src.probe && src.probe[key];
- if(step && step.status)return step.status;
- if(src.checkStatus==='ok')return 'ok';
- if(src.checkStatus==='unsearchable')return key==='connectivity'?'ok':'failed';
- if(src.checkStatus==='unreachable')return key==='connectivity'?'failed':'skipped';
- return '';
 }
 function sourceStepError(src, progress, key) {
- if(progress && progress[key] && progress[key].error)return progress[key].error;
- if(src.probe && src.probe[key] && src.probe[key].error)return src.probe[key].error;
- if(src.checkError && ((key==='connectivity'&&src.checkStatus==='unreachable')||(key==='searchability'&&src.checkStatus==='unsearchable')))return src.checkError;
- return '';
+  if(progress && progress[key] && progress[key].error)return progress[key].error;
+  if(src.probe && src.probe[key] && src.probe[key].error)return src.probe[key].error;
+  if(src.checkError && ((key==='connectivity'&&src.checkStatus==='unreachable')||(key==='searchability'&&src.checkStatus==='unsearchable')||(key==='downloadability'&&src.checkStatus==='undownloadable')))return src.checkError;
+  return '';
 }
 function sourceResultBadge(name, state, error) {
  const labels={ok:'通过',failed:'失败',skipped:'未检测',running:'检测中…',waiting:'等待'};
@@ -436,19 +440,20 @@ function sourceResultBadge(name, state, error) {
  return badge;
 }
 function sourceProgressText(progress) {
- if(!progress)return '';
- if(progress.stage==='queued')return '排队中，等待并行检测';
- if(progress.stage==='connectivity')return progress.state==='running'?'第 1/2 步 · 正在检测连通性…':progress.state==='ok'?'第 1/2 步 · 连通性通过，准备检测可搜索性…':'第 1/2 步 · 连通性检测失败';
- if(progress.stage==='searchability')return progress.state==='running'?'第 2/2 步 · 正在检测可搜索性…':progress.state==='ok'?'第 2/2 步 · 可搜索性通过':'第 2/2 步 · 可搜索性检测失败';
- if(progress.stage==='complete')return '检测完成：'+(progress.status==='ok'?'可搜索':progress.status==='unsearchable'?'不可搜索':'连接失败');
- return '';
+  if(!progress)return '';
+  if(progress.stage==='queued')return '排队中，等待并行检测';
+  if(progress.stage==='connectivity')return progress.state==='running'?'第 1/3 步 · 正在检测连通性…':progress.state==='ok'?'第 1/3 步 · 连通性通过，准备检测可搜索性…':'第 1/3 步 · 连通性检测失败';
+  if(progress.stage==='searchability')return progress.state==='running'?'第 2/3 步 · 正在检测可搜索性…':progress.state==='ok'?'第 2/3 步 · 可搜索性通过':'第 2/3 步 · 可搜索性检测失败';
+  if(progress.stage==='downloadability')return progress.state==='running'?'第 3/3 步 · 正在检测可下载性…':progress.state==='ok'?'第 3/3 步 · 可下载性通过':'第 3/3 步 · 可下载性检测失败';
+  if(progress.stage==='complete')return '检测完成：'+(progress.status==='ok'?'可用站源':progress.status==='unsearchable'?'不可搜索':progress.status==='undownloadable'?'不可下载':'连接失败');
+  return '';
 }
 function probeStepBlock(title, step) {
  const block=el('section',undefined,'source-probe-step '+(step.status==='ok'?'good':step.status==='failed'?'bad':'skipped'));
  const top=el('div',undefined,'source-probe-step-head');
  top.append(el('h4',title),el('span',{ok:'通过',failed:'失败',skipped:'未检测',running:'检测中…'}[step.status]||'未检测','source-result '+(step.status==='ok'?'good':step.status==='failed'?'bad':'')));
  block.append(top);
- if(step.status==='skipped'){block.append(el('p','未执行：连通性未通过，无需继续检测可搜索性。','field-hint'));return block;}
+ if(step.status==='skipped'){block.append(el('p','未执行：前置检测未通过，无需继续检测。','field-hint'));return block;}
  if(step.error)block.append(el('p','错误：'+step.error,'source-probe-error'));
  if(step.durationMs)block.append(el('p','耗时：'+step.durationMs+' ms','source-probe-meta'));
  const request=step.request;
@@ -471,16 +476,18 @@ function openSourceProbeDialog(src) {
  const dialog=$('sourceProbeDialog');if(!dialog)return;
  $('sourceProbeTitle').textContent=src.name+' · 检测详情';
  const p=src.probe;
- $('sourceProbeMeta').textContent=p?('检测时间：'+(sourceTimeText(src.checkedAt)||sourceTimeText(p.checkedAt)||'未知')+' · 结果：'+(p.status==='ok'?'可搜索':p.status==='unsearchable'?'不可搜索':'连接失败')):'暂无检测记录';
+ $('sourceProbeMeta').textContent=p?('检测时间：'+(sourceTimeText(src.checkedAt)||sourceTimeText(p.checkedAt)||'未知')+' · 结果：'+(p.status==='ok'?'可用站源':p.status==='unsearchable'?'不可搜索':p.status==='undownloadable'?'不可下载':'连接失败')):'暂无检测记录';
  const body=$('sourceProbeBody');body.replaceChildren();
  if(!p){body.append(el('p','暂无检测请求与响应，请先点击“检测”。','field-hint'));dialog.showModal();return;}
  const summary=el('div',undefined,'source-probe-summary');
  summary.append(el('span','连通性：'+(({ok:'通过',failed:'失败',skipped:'未检测'})[p.connectivity?.status]||'未检测'),'source-result '+(p.connectivity?.status==='ok'?'good':p.connectivity?.status==='failed'?'bad':'')));
  summary.append(el('span','可搜索性：'+(({ok:'通过',failed:'失败',skipped:'未检测'})[p.searchability?.status]||'未检测'),'source-result '+(p.searchability?.status==='ok'?'good':p.searchability?.status==='failed'?'bad':'')));
+ summary.append(el('span','可下载性：'+(({ok:'通过',failed:'失败',skipped:'未检测'})[p.downloadability?.status]||'未检测'),'source-result '+(p.downloadability?.status==='ok'?'good':p.downloadability?.status==='failed'?'bad':'')));
  if(p.error)summary.append(el('span','总错误：'+p.error,'source-probe-error'));
  body.append(summary);
  if(p.connectivity)body.append(probeStepBlock('① 连通性检测',p.connectivity));
  if(p.searchability)body.append(probeStepBlock('② 可搜索性检测',p.searchability));
+ if(p.downloadability)body.append(probeStepBlock('③ 可下载性检测',p.downloadability));
  dialog.showModal();
 }
 function renderSources(){
@@ -489,7 +496,7 @@ function renderSources(){
  if(sourceSignature===signature)return;
  sourceSignature=signature;root.replaceChildren();
  if(!checkingSources){
-  const available=sources.filter(s=>s.enabled).length, passed=sources.filter(s=>s.checkStatus==='ok').length, chosen=sources.find(s=>s.default);
+   const available=sources.filter(s=>s.enabled).length, passed=sources.filter(s=>s.checkStatus==='ok'&&s.probe?.downloadability?.status==='ok').length, chosen=sources.find(s=>s.default);
   $('sourceSummary').textContent=sources.length?`${sources.length} 个站源 · ${passed} 个通过检测 · ${available} 个启用${chosen?' · 默认：'+chosen.name:''}`:'清单尚未导入';
  } else {
   const done=[...sourceProgress.values()].filter(p=>p.stage==='complete').length;
@@ -507,7 +514,8 @@ function renderSources(){
   const metrics=el('div',undefined,'source-metrics');
   metrics.append(sourceResultBadge('连通性',sourceStepState(src,progress,'connectivity'),sourceStepError(src,progress,'connectivity')));
   metrics.append(sourceResultBadge('可搜索性',sourceStepState(src,progress,'searchability'),sourceStepError(src,progress,'searchability')));
-  const totalDuration=src.probe?((src.probe.connectivity?.durationMs||0)+(src.probe.searchability?.durationMs||0)):src.latencyMs;
+   metrics.append(sourceResultBadge('可下载性',sourceStepState(src,progress,'downloadability'),sourceStepError(src,progress,'downloadability')));
+   const totalDuration=src.probe?((src.probe.connectivity?.durationMs||0)+(src.probe.searchability?.durationMs||0)+(src.probe.downloadability?.durationMs||0)):src.latencyMs;
   const latency=el('span',totalDuration?totalDuration+' ms':'—','source-latency');latency.title='最近一次检测耗时';
   const checked=el('span',src.checkedAt?'检测 '+sourceTimeText(src.checkedAt):'检测时间 —','source-checked-time');checked.title=src.checkedAt?'检测时间：'+sourceTimeText(src.checkedAt):'尚未检测';
   const fallbackIndex=fallbackOrder.indexOf(src.id),fallback=el('span',fallbackIndex>=0?'补集 #'+(fallbackIndex+1):'不参与补集','source-fallback');fallback.title=fallbackIndex>=0?'跨站补集优先级：第 '+(fallbackIndex+1)+' 位':'当前不参与跨站补集';
@@ -521,7 +529,7 @@ function renderSources(){
   if(progress){
    const wrap=el('div',undefined,'source-progress');wrap.setAttribute('role','status');
    wrap.append(el('span',sourceProgressText(progress),'source-progress-text'));
-   const bar=document.createElement('progress');bar.max=2;bar.value=progress.stage==='queued'?0:progress.stage==='connectivity'?1:2;bar.setAttribute('aria-label','检测进度');wrap.append(bar);
+    const bar=document.createElement('progress');bar.max=3;bar.value={queued:0,connectivity:1,searchability:2,downloadability:3,complete:3}[progress.stage]||0;bar.setAttribute('aria-label','检测进度');wrap.append(bar);
    row.append(wrap);
   }
   root.append(row);
@@ -532,10 +540,12 @@ function applySourceCheckEvent(event){
  else if(event.sourceId&&event.stage){
   let p=sourceProgress.get(event.sourceId)||{stage:'queued'};
   if(event.stage==='queued'){p.stage='queued';}
-  else if(event.stage==='connectivity'||event.stage==='searchability'){
-   p.stage=event.stage;p.state=event.state||'';if(event.step)p[event.stage]=event.step;
-   if(event.stage==='connectivity'&&event.state==='ok'&&(!p.searchability||p.searchability.status==='skipped'))p.searchability={status:'waiting'};
-   if(event.stage==='connectivity'&&event.state==='failed')p.searchability={status:'skipped'};
+   else if(event.stage==='connectivity'||event.stage==='searchability'||event.stage==='downloadability'){
+    p.stage=event.stage;p.state=event.state||'';if(event.step)p[event.stage]=event.step;
+    if(event.stage==='connectivity'&&event.state==='ok'&&(!p.searchability||p.searchability.status==='skipped'))p.searchability={status:'waiting'};
+    if(event.stage==='connectivity'&&event.state==='failed'){p.searchability={status:'skipped'};p.downloadability={status:'skipped'};}
+    if(event.stage==='searchability'&&event.state==='ok'&&(!p.downloadability||p.downloadability.status==='skipped'))p.downloadability={status:'waiting'};
+    if(event.stage==='searchability'&&event.state==='failed')p.downloadability={status:'skipped'};
   } else if(event.stage==='complete'){
    p.stage='complete';p.state='complete';p.status=event.status||event.state||'';p.probe=event.probe;p.error=event.error||'';
   }
@@ -544,7 +554,7 @@ function applySourceCheckEvent(event){
  sourceSignature='';renderSources();
 }
 if ($('refreshSources')) {setButtonIcon($('refreshSources'),'refresh','刷新站源清单');$('refreshSources').onclick=()=>act($('refreshSources'),async()=>{await api('sources/refresh',{});await refresh();notice('站源清单已刷新');});}
-if ($('checkSources')) {setButtonIcon($('checkSources'),'scan','检测连通性与可搜索性');$('checkSources').onclick=()=>act($('checkSources'),async()=>{
+if ($('checkSources')) {setButtonIcon($('checkSources'),'scan','检测站源可用性');$('checkSources').onclick=()=>act($('checkSources'),async()=>{
  checkingSources=true;sourceProgress=new Map(snapshot.state.sources.map(s=>[s.id,{stage:'queued'}]));sourceProgressVersion++;sourceSignature='';renderSources();
  try{
   const summary=await new Promise((resolve,reject)=>{
@@ -567,7 +577,7 @@ if ($('checkSources')) {setButtonIcon($('checkSources'),'scan','检测连通性�
    }).catch(reject);
   });
   await refresh();
-  notice(`检测完成：${summary.available} 个可搜索，停用 ${summary.disabled} 个${summary.defaultSource?' · 默认 '+summary.defaultSource:''}`);
+   notice(`检测完成：${summary.available} 个可用站源，停用 ${summary.disabled} 个${summary.defaultSource?' · 默认 '+summary.defaultSource:''}`);
  }finally{checkingSources=false;sourceProgress.clear();sourceProgressVersion++;sourceSignature='';if(snapshot)renderSources();}
 });}
 if($('sourceProbeClose'))$('sourceProbeClose').onclick=()=>$('sourceProbeDialog').close();
