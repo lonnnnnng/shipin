@@ -42,6 +42,7 @@ type Source struct {
 	CheckError      string            `json:"checkError,omitempty"`
 	LatencyMS       int64             `json:"latencyMs,omitempty"`
 	CheckedAt       time.Time         `json:"checkedAt,omitempty"`
+	Probe           *SourceProbe      `json:"probe,omitempty"`
 	Headers         map[string]string `json:"headers,omitempty"`
 }
 

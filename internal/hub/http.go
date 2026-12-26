@@ -356,20 +356,32 @@ func (s *Service) Handler() http.Handler {
 		sse := newSSEWriter(w)
 		var mu sync.Mutex
 		checked := 0
-		total := len(s.Store.Snapshot().Sources)
-		_ = sse.send(map[string]any{"total": total})
-		summary, err := s.CheckSourcesStream(r.Context(), func(source Source, probe SourceProbe) {
+		total := 0
+		send := func(v any) error {
 			mu.Lock()
-			checked++
-			done := checked
+			defer mu.Unlock()
+			return sse.send(v)
+		}
+		summary, err := s.CheckSourcesStream(r.Context(), func(event SourceCheckEvent) {
+			mu.Lock()
+			if event.Stage == "start" {
+				total = event.Total
+			}
+			if event.Stage == "complete" {
+				checked++
+				event.Checked = checked
+				if event.Total == 0 {
+					event.Total = total
+				}
+			}
+			_ = sse.send(event)
 			mu.Unlock()
-			_ = sse.send(map[string]any{"sourceId": source.ID, "name": source.Name, "status": probe.Status, "error": probe.Error, "latencyMs": probe.LatencyMS, "checked": done, "total": total})
 		})
 		if err != nil {
-			_ = sse.send(map[string]any{"done": true, "error": err.Error()})
+			_ = send(map[string]any{"done": true, "error": err.Error()})
 			return nil
 		}
-		return sse.send(map[string]any{"done": true, "summary": summary})
+		return send(map[string]any{"done": true, "summary": summary})
 	})
 	api("POST /api/sources/{id}", func(w http.ResponseWriter, r *http.Request) error {
 		var input struct {

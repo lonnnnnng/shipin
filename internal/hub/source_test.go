@@ -20,13 +20,16 @@ func TestManifestPreservesSourceConfiguration(t *testing.T) {
 	}))
 	defer server.Close()
 	cms := localTestCMS()
-	old := []Source{{ID: "site", Name: "旧名称", Enabled: false, Headers: map[string]string{"Referer": "https://example.test"}}}
+	old := []Source{{ID: "site", Name: "旧名称", Enabled: false, Headers: map[string]string{"Referer": "https://example.test"}, CheckStatus: "ok", CheckedAt: time.Now(), Probe: &SourceProbe{Status: "ok"}}}
 	got, e := cms.Manifest(context.Background(), server.URL, old)
 	if e != nil {
 		t.Fatal(e)
 	}
 	if got[0].Enabled || got[0].Headers["Referer"] == "" {
 		t.Fatal("manifest refresh lost user config")
+	}
+	if got[0].Probe != nil || !got[0].CheckedAt.IsZero() {
+		t.Fatal("manifest refresh kept probe for a changed API")
 	}
 }
 

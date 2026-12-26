@@ -54,7 +54,7 @@
 
 | 模块 | 能做什么 | 关键行为 |
 | --- | --- | --- |
-| **站源聚合** | 加载站源清单、检测连通性和搜索能力、启用/停用、选择默认源 | 检测并发 6、单源超时 20 秒；可用站源按延迟排序 |
+| **站源聚合** | 加载站源清单、检测连通性和搜索能力、启用/停用、选择默认源 | 检测并行 6 路、单源超时 20 秒；每张卡片显示真实 API 地址、分步进度、结果与检测时间，可查看检测请求入参/出参；可用站源按延迟排序 |
 | **搜索与详情** | 全源搜索、线路/分集选择、影片与剧集详情 | 全源搜索用 SSE 渐进返回，每个站源的结果先到先显示 |
 | **自动追更** | 保存追更快照，按 `checkMinutes` 检查新集 | 可只记录更新，也可自动加入下载队列 |
 | **HLS 下载** | 解析 VOD 播放列表，多线程拉取分片后封装 | AES-128、BYTERANGE、fMP4 初始化分片；不做转码 |
@@ -114,7 +114,7 @@ mkdir shipin-quickstart
 cd shipin-quickstart
 set -euo pipefail
 
-version=v0.7.1
+version=v0.7.2
 case "$(uname -m)" in
   x86_64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
@@ -388,7 +388,7 @@ systemd 用户服务的 `ExecStart` 在 `~/.config/systemd/user/shipin.service`�
 go test ./...
 go test -race ./...
 go vet ./...
-SHIPIN_VERSION=v0.7.1 ./scripts/build-linux.sh
+SHIPIN_VERSION=v0.7.2 ./scripts/build-linux.sh
 ```
 
 `SHIPIN_VERSION` 通过 `-ldflags` 注入 `shipin/internal/hub.Version`（默认 `dev`），健康检查会据此确认升级后运行的是新进程；`SHIPIN_RELEASE_TIME` 可注入发行时间。

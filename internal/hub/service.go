@@ -160,12 +160,32 @@ type SourceCheckSummary struct {
 	DefaultSource string `json:"defaultSource,omitempty"`
 }
 
+const sourceCheckParallel = 6
+
+// SourceCheckEvent is one progress update from a parallel source check.
+// Stage is start, queued, connectivity, searchability, or complete.
+type SourceCheckEvent struct {
+	SourceID  string           `json:"sourceId,omitempty"`
+	Name      string           `json:"name,omitempty"`
+	Stage     string           `json:"stage"`
+	State     string           `json:"state,omitempty"`
+	Step      *SourceProbeStep `json:"step,omitempty"`
+	Probe     *SourceProbe     `json:"probe,omitempty"`
+	Status    string           `json:"status,omitempty"`
+	Error     string           `json:"error,omitempty"`
+	LatencyMS int64            `json:"latencyMs,omitempty"`
+	Total     int              `json:"total,omitempty"`
+	Checked   int              `json:"checked,omitempty"`
+	Parallel  int              `json:"parallel,omitempty"`
+}
+
 func (s *Service) CheckSources(ctx context.Context) (SourceCheckSummary, error) {
 	return s.CheckSourcesStream(ctx, nil)
 }
 
-// long: 与 CheckSources 相同的检测与写回逻辑，但每完成一个源就通过 onProbe 回调上报，供流式接口实时推送进度。
-func (s *Service) CheckSourcesStream(ctx context.Context, onProbe func(Source, SourceProbe)) (SourceCheckSummary, error) {
+// long: 与 CheckSources 相同的检测与写回逻辑，但每个阶段的进度通过 onEvent 上报，供流式接口实时推送。
+// onEvent 会被多个并发 worker 调用，调用方需自行串行化写响应。
+func (s *Service) CheckSourcesStream(ctx context.Context, onEvent func(SourceCheckEvent)) (SourceCheckSummary, error) {
 	s.checkMu.Lock()
 	defer s.checkMu.Unlock()
 	started := time.Now()
@@ -173,10 +193,16 @@ func (s *Service) CheckSourcesStream(ctx context.Context, onProbe func(Source, S
 	if len(sources) == 0 {
 		return SourceCheckSummary{}, errors.New("请先刷新站源清单")
 	}
+	if onEvent != nil {
+		onEvent(SourceCheckEvent{Stage: "start", Total: len(sources), Parallel: sourceCheckParallel})
+		for _, source := range sources {
+			onEvent(SourceCheckEvent{SourceID: source.ID, Name: source.Name, Stage: "queued"})
+		}
+	}
 	probes := make(map[string]SourceProbe, len(sources))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	sem := make(chan struct{}, 6)
+	sem := make(chan struct{}, sourceCheckParallel)
 	for _, source := range sources {
 		wg.Add(1)
 		go func(source Source) {
@@ -189,13 +215,20 @@ func (s *Service) CheckSourcesStream(ctx context.Context, onProbe func(Source, S
 			defer func() { <-sem }()
 			probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
-			probe := s.CMS.ProbeSource(probeCtx, source)
+			var onStage func(stage, state string, step SourceProbeStep)
+			if onEvent != nil {
+				onStage = func(stage, state string, step SourceProbeStep) {
+					stepCopy := step
+					onEvent(SourceCheckEvent{SourceID: source.ID, Name: source.Name, Stage: stage, State: state, Step: &stepCopy})
+				}
+			}
+			probe := s.CMS.probeSource(probeCtx, source, onStage)
+			if onEvent != nil {
+				onEvent(SourceCheckEvent{SourceID: source.ID, Name: source.Name, Stage: "complete", State: probe.Status, Status: probe.Status, Error: probe.Error, LatencyMS: probe.LatencyMS, Probe: &probe})
+			}
 			mu.Lock()
 			probes[source.ID] = probe
 			mu.Unlock()
-			if onProbe != nil {
-				onProbe(source, probe)
-			}
 		}(source)
 	}
 	wg.Wait()
@@ -224,7 +257,14 @@ func (s *Service) CheckSourcesStream(ctx context.Context, onProbe func(Source, S
 			if !sameAPI {
 				continue
 			}
-			src.CheckStatus, src.CheckError, src.LatencyMS, src.CheckedAt = probe.Status, probe.Error, probe.LatencyMS, time.Now()
+			src.CheckStatus, src.CheckError, src.LatencyMS = probe.Status, probe.Error, probe.LatencyMS
+			if !probe.CheckedAt.IsZero() {
+				src.CheckedAt = probe.CheckedAt
+			} else {
+				src.CheckedAt = time.Now()
+			}
+			probeCopy := probe
+			src.Probe = &probeCopy
 			if probe.Status == "ok" {
 				summary.Available++
 				if src.DisabledByCheck {

@@ -173,6 +173,7 @@ func (c *CMS) Manifest(ctx context.Context, raw string, old []Source) ([]Source,
 			if p.API != s.API {
 				item.CheckStatus, item.CheckError, item.LatencyMS = "", "", 0
 				item.CheckedAt = time.Time{}
+				item.Probe = nil
 			}
 		}
 		result = append(result, item)
@@ -224,59 +225,177 @@ func chooseDefaultSource(sources []Source) {
 }
 
 type SourceProbe struct {
-	Status    string
-	Error     string
-	LatencyMS int64
+	Status        string          `json:"status,omitempty"`
+	Error         string          `json:"error,omitempty"`
+	LatencyMS     int64           `json:"latencyMs,omitempty"`
+	CheckedAt     time.Time       `json:"checkedAt"`
+	Connectivity  SourceProbeStep `json:"connectivity"`
+	Searchability SourceProbeStep `json:"searchability"`
+}
+
+type SourceProbeRequest struct {
+	Method string            `json:"method"`
+	URL    string            `json:"url"`
+	Params map[string]string `json:"params,omitempty"`
+}
+
+type SourceProbeResponse struct {
+	Status    int    `json:"status"`
+	Bytes     int    `json:"bytes"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Body      string `json:"body"`
+}
+
+type SourceProbeStep struct {
+	Status     string               `json:"status"`
+	Error      string               `json:"error,omitempty"`
+	DurationMS int64                `json:"durationMs"`
+	Request    *SourceProbeRequest  `json:"request,omitempty"`
+	Response   *SourceProbeResponse `json:"response,omitempty"`
+}
+
+const probePreviewRunes = 4096
+
+func probeBodyPreview(b []byte) (string, bool) {
+	runes := []rune(string(b))
+	if len(runes) <= probePreviewRunes {
+		return string(b), false
+	}
+	return string(runes[:probePreviewRunes]), true
+}
+
+// probeRequest performs one probe request and records both sides of the wire
+// so the UI can show the exact request parameters and the upstream answer.
+func (c *CMS) probeRequest(ctx context.Context, s Source, values url.Values) (map[string]json.RawMessage, *SourceProbeRequest, *SourceProbeResponse, error) {
+	u, err := webURL(s.API)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	q := u.Query()
+	q.Set("ac", "videolist")
+	params := map[string]string{"ac": "videolist"}
+	for k, v := range values {
+		q[k] = v
+		for _, item := range v {
+			params[k] = item
+		}
+	}
+	u.RawQuery = q.Encode()
+	request := &SourceProbeRequest{Method: http.MethodGet, URL: u.String(), Params: params}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, request, nil, errors.New("请求地址无效")
+	}
+	req.Header.Set("User-Agent", "shipin/0.1")
+	for k, v := range s.Headers {
+		req.Header.Set(k, v)
+	}
+	res, err := c.Client.Do(req)
+	if err != nil {
+		return nil, request, nil, upstreamAPIError(ctx, "资源站连接失败或超时", err)
+	}
+	defer res.Body.Close()
+	b, readErr := io.ReadAll(io.LimitReader(res.Body, 16<<20+1))
+	if readErr != nil {
+		return nil, request, nil, withAPIStatus(errors.New("读取资源站响应失败"), http.StatusBadGateway)
+	}
+	preview, truncated := probeBodyPreview(b)
+	response := &SourceProbeResponse{Status: res.StatusCode, Bytes: len(b), Truncated: truncated, Body: preview}
+	if res.StatusCode != 200 {
+		return nil, request, response, withAPIStatus(fmt.Errorf("资源站返回 HTTP %d", res.StatusCode), http.StatusBadGateway)
+	}
+	if len(b) > 16<<20 {
+		return nil, request, response, withAPIStatus(errors.New("资源站响应超过 16 MiB"), http.StatusBadGateway)
+	}
+	b = []byte(strings.TrimPrefix(string(b), "\ufeff"))
+	response.Body = string(b)
+	if len([]rune(string(b))) > probePreviewRunes {
+		response.Body, response.Truncated = probeBodyPreview(b)
+	}
+	var decoded map[string]json.RawMessage
+	if json.Unmarshal(b, &decoded) != nil {
+		return nil, request, response, withAPIStatus(errors.New("资源站未返回有效 JSON"), http.StatusBadGateway)
+	}
+	if decoded == nil {
+		return nil, request, response, errors.New("资源站未返回 JSON 对象")
+	}
+	return decoded, request, response, nil
 }
 
 func (c *CMS) ProbeSource(ctx context.Context, s Source) SourceProbe {
-	request := func(values url.Values) (map[string]json.RawMessage, error) {
-		u, err := webURL(s.API)
-		if err != nil {
-			return nil, err
+	return c.probeSource(ctx, s, nil)
+}
+
+// probeSource is ProbeSource with an optional per-stage callback. The
+// callback can be called from a worker goroutine and must be safe for that.
+func (c *CMS) probeSource(ctx context.Context, s Source, onStage func(stage, state string, step SourceProbeStep)) SourceProbe {
+	probe := SourceProbe{CheckedAt: time.Now()}
+	failConnectivity := func(err error, request *SourceProbeRequest, response *SourceProbeResponse) SourceProbe {
+		probe.Status = "unreachable"
+		probe.Error = err.Error()
+		probe.Connectivity = SourceProbeStep{Status: "failed", Error: err.Error(), Request: request, Response: response}
+		probe.Searchability = SourceProbeStep{Status: "skipped"}
+		if onStage != nil {
+			onStage("connectivity", "failed", probe.Connectivity)
 		}
-		q := u.Query()
-		q.Set("ac", "videolist")
-		for k, v := range values {
-			q[k] = v
+		return probe
+	}
+	if onStage != nil {
+		onStage("connectivity", "running", SourceProbeStep{Status: "running"})
+	}
+	connectStarted := time.Now()
+	_, request, response, err := c.probeRequest(ctx, s, url.Values{"pg": {"1"}})
+	probe.Connectivity.DurationMS = time.Since(connectStarted).Milliseconds()
+	if err != nil {
+		return failConnectivity(err, request, response)
+	}
+	probe.Connectivity = SourceProbeStep{Status: "ok", DurationMS: time.Since(connectStarted).Milliseconds(), Request: request, Response: response}
+	if onStage != nil {
+		onStage("connectivity", "ok", probe.Connectivity)
+		onStage("searchability", "running", SourceProbeStep{Status: "running"})
+	}
+
+	started := time.Now()
+	result, request, response, err := c.probeRequest(ctx, s, url.Values{"pg": {"1"}, "wd": {"测试"}})
+	finishSearch := func(status, message string) SourceProbe {
+		probe.Status = status
+		probe.Error = message
+		probe.Searchability = SourceProbeStep{Status: "failed", Error: message, DurationMS: time.Since(started).Milliseconds(), Request: request, Response: response}
+		if onStage != nil {
+			onStage("searchability", "failed", probe.Searchability)
 		}
-		u.RawQuery = q.Encode()
-		var response map[string]json.RawMessage
-		err = c.get(ctx, u.String(), s.Headers, &response)
-		if err == nil && response == nil {
-			err = errors.New("资源站未返回 JSON 对象")
-		}
-		return response, err
+		return probe
 	}
 	// long: 第一请求只判定接口可达，第二请求带 wd 验证 MacCMS 搜索协议；零结果仍可能是正常搜索。
-	if _, err := request(url.Values{"pg": {"1"}}); err != nil {
-		return SourceProbe{Status: "unreachable", Error: err.Error()}
-	}
-	started := time.Now()
-	result, err := request(url.Values{"pg": {"1"}, "wd": {"测试"}})
 	if err != nil {
-		return SourceProbe{Status: "unsearchable", Error: err.Error()}
+		return finishSearch("unsearchable", err.Error())
 	}
 	var code scalar
 	if raw, exists := result["code"]; exists {
 		if json.Unmarshal(raw, &code) != nil || (code != "" && code != "1") {
-			return SourceProbe{Status: "unsearchable", Error: "搜索接口拒绝请求"}
+			return finishSearch("unsearchable", "搜索接口拒绝请求")
 		}
 	}
 	var list []vodRecord
 	if raw, exists := result["list"]; !exists || string(raw) == "null" || json.Unmarshal(raw, &list) != nil {
-		return SourceProbe{Status: "unsearchable", Error: "搜索接口未返回影片列表"}
+		return finishSearch("unsearchable", "搜索接口未返回影片列表")
 	}
 	for _, record := range list {
 		if record.ID == "" || strings.TrimSpace(record.Title) == "" {
-			return SourceProbe{Status: "unsearchable", Error: "搜索结果缺少影片身份或名称"}
+			return finishSearch("unsearchable", "搜索结果缺少影片身份或名称")
 		}
 	}
 	latency := time.Since(started).Milliseconds()
 	if latency < 1 {
 		latency = 1
 	}
-	return SourceProbe{Status: "ok", LatencyMS: latency}
+	probe.Status = "ok"
+	probe.LatencyMS = latency
+	probe.Searchability = SourceProbeStep{Status: "ok", DurationMS: time.Since(started).Milliseconds(), Request: request, Response: response}
+	if onStage != nil {
+		onStage("searchability", "ok", probe.Searchability)
+	}
+	return probe
 }
 
 type scalar string
