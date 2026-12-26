@@ -326,9 +326,9 @@ func (c *CMS) probeRequest(ctx context.Context, s Source, values url.Values) (ma
 // probeM3U8 fetches the first episode's M3U8 URL found in a source's search
 // result. A readable playlist is what turns connectivity and searchability
 // into a usable source.
-func (c *CMS) probeM3U8(ctx context.Context, s Source, raw string) SourceProbeStep {
+func (c *CMS) probeM3U8(ctx context.Context, s Source, raw string) (step SourceProbeStep) {
 	started := time.Now()
-	step := SourceProbeStep{Status: "failed"}
+	step.Status = "failed"
 	defer func() { step.DurationMS = time.Since(started).Milliseconds() }()
 	u, err := webURL(raw)
 	if err != nil {
@@ -358,13 +358,20 @@ func (c *CMS) probeM3U8(ctx context.Context, s Source, raw string) SourceProbeSt
 		return step
 	}
 	defer res.Body.Close()
+	step.Response = &SourceProbeResponse{Status: res.StatusCode}
 	b, readErr := io.ReadAll(io.LimitReader(res.Body, 16<<20+1))
 	if readErr != nil {
-		step.Error = "读取 M3U8 响应失败"
+		if res.StatusCode < 200 || res.StatusCode >= 300 {
+			step.Error = fmt.Sprintf("M3U8 资源返回 HTTP %d", res.StatusCode)
+		} else {
+			step.Error = fmt.Sprintf("读取 M3U8 响应失败: %v", readErr)
+		}
 		return step
 	}
 	preview, truncated := probeBodyPreview(b)
-	step.Response = &SourceProbeResponse{Status: res.StatusCode, Bytes: len(b), Truncated: truncated, Body: preview}
+	step.Response.Bytes = len(b)
+	step.Response.Truncated = truncated
+	step.Response.Body = preview
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		step.Error = fmt.Sprintf("M3U8 资源返回 HTTP %d", res.StatusCode)
 		return step

@@ -79,6 +79,7 @@ func TestProbeSourceReportsFailedM3U8AsUndownloadable(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/bad.m3u8" {
+			time.Sleep(10 * time.Millisecond)
 			http.NotFound(w, r)
 			return
 		}
@@ -91,6 +92,9 @@ func TestProbeSourceReportsFailedM3U8AsUndownloadable(t *testing.T) {
 	}
 	if probe.Downloadability.Request == nil || probe.Downloadability.Response == nil || probe.Downloadability.Response.Status != 404 {
 		t.Fatalf("download step detail: %+v", probe.Downloadability)
+	}
+	if probe.Downloadability.DurationMS <= 0 {
+		t.Fatalf("download duration was not recorded: %+v", probe.Downloadability)
 	}
 }
 

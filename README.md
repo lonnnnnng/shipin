@@ -114,7 +114,7 @@ mkdir shipin-quickstart
 cd shipin-quickstart
 set -euo pipefail
 
-version=v0.7.5
+version=v0.7.6
 case "$(uname -m)" in
   x86_64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
@@ -388,7 +388,7 @@ systemd 用户服务的 `ExecStart` 在 `~/.config/systemd/user/shipin.service`�
 go test ./...
 go test -race ./...
 go vet ./...
-SHIPIN_VERSION=v0.7.5 ./scripts/build-linux.sh
+SHIPIN_VERSION=v0.7.6 ./scripts/build-linux.sh
 ```
 
 `SHIPIN_VERSION` 通过 `-ldflags` 注入 `shipin/internal/hub.Version`（默认 `dev`），健康检查会据此确认升级后运行的是新进程；`SHIPIN_RELEASE_TIME` 可注入发行时间。
