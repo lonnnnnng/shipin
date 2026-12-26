@@ -356,7 +356,7 @@ func (c *CMS) probeSource(ctx context.Context, s Source, onStage func(stage, sta
 	}
 
 	started := time.Now()
-	result, request, response, err := c.probeRequest(ctx, s, url.Values{"pg": {"1"}, "wd": {"测试"}})
+	result, request, response, err := c.probeRequest(ctx, s, url.Values{"pg": {"1"}, "wd": {"斗破苍穹"}})
 	finishSearch := func(status, message string) SourceProbe {
 		probe.Status = status
 		probe.Error = message

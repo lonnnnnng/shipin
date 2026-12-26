@@ -15,7 +15,7 @@ import (
 
 func TestProbeSourceCapturesStructuredTraffic(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("wd") == "测试" {
+		if r.URL.Query().Get("wd") == "斗破苍穹" {
 			_, _ = w.Write([]byte(`{"code":1,"list":[]}`))
 			return
 		}
@@ -34,7 +34,7 @@ func TestProbeSourceCapturesStructuredTraffic(t *testing.T) {
 		t.Fatalf("connectivity request: %+v %v", probe.Connectivity.Request, err)
 	}
 	sq, _ := url.Parse(probe.Searchability.Request.URL)
-	if sq.Query().Get("wd") != "测试" || probe.Searchability.Request.Params["wd"] != "测试" || probe.Connectivity.Request.Params["pc"] != "" {
+	if sq.Query().Get("wd") != "斗破苍穹" || probe.Searchability.Request.Params["wd"] != "斗破苍穹" || probe.Connectivity.Request.Params["pc"] != "" {
 		t.Fatalf("search request params: %+v", probe.Searchability.Request)
 	}
 	if probe.Connectivity.Response == nil || probe.Connectivity.Response.Status != 200 || probe.Connectivity.Response.Bytes == 0 || !strings.Contains(probe.Connectivity.Response.Body, "测试影片") {
